@@ -198,6 +198,26 @@ Solder Mask/Paste）。板子设置通过读取板文件文本获得（IPC API �
 | `resize_on_place` | 自动摆放时把位号统一成上面的字体（默认 false） |
 | `strategy_options` | 交给具体算法的参数，例如 `{"keep_existing_if_valid": true}`：已经合规的位号不动，只修有问题的 |
 
+## 打包与发布
+
+两个脚本只用 Python 标准库。Windows 上如果 `python` 打不开，换成 `py`。
+
+只打包，生成 `dist/silk-placer-pcm-<版本>.zip`，用于「从文件安装…」：
+
+```bash
+python tools/build_pcm.py
+```
+
+发布到 GitHub Release（需要 git 和 `gh`，先运行一次 `gh auth login`）：
+
+1. 改 `silk_placer/__init__.py` 里的 `__version__`，提交并推送
+2. `python tools/release.py`：检查并打包，不改动 GitHub，会列出还差什么
+3. `python tools/release.py --publish`：创建 Release `v<版本>` 并附上安装包
+
+更新内容默认取上次发布以来的提交标题，也可以用 `--notes "…"` 自己写。有未提交的改动、
+提交还没推送、版本已经发布过，都会拒绝发布。当前 Python 装了 pytest 时会先跑测试，没装会提示未运行；
+装了 `jsonschema` 时会按 KiCad 的 schema 校验清单。
+
 ## 代码结构与扩展接口
 
 ```
@@ -219,6 +239,7 @@ silk_placer/
 menu.py, place.py, restore.py, settings.py   插件动作的入口（只有 menu 默认显示按钮）
 tools/
   build_pcm.py     打 PCM 安装包，并按 KiCad 官方 schema 校验 metadata.json 和 plugin.json
+  release.py       检查、打包并创建 GitHub Release
   schemas/         KiCad 的 pcm.v1 / api.v1 schema
 ```
 

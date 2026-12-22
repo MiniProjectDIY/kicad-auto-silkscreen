@@ -81,18 +81,11 @@ def validate(metadata: dict) -> None:
         print(f"{name}: OK")
 
 
-def make_icon(path: Path) -> None:
-    from PIL import Image
-    Image.open(ROOT / "icon-48.png").resize((64, 64), Image.NEAREST).save(path)
-
-
 def build() -> Path:
     validate(METADATA)
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
     out = dist / f"silk-placer-pcm-{__version__}.zip"
-    icon = dist / "icon-64.png"
-    make_icon(icon)
 
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("metadata.json", json.dumps(METADATA, indent=2, ensure_ascii=False))
@@ -100,8 +93,7 @@ def build() -> Path:
             z.write(ROOT / name, f"plugins/{name}")
         for f in sorted((ROOT / "silk_placer").rglob("*.py")):
             z.write(f, "plugins/" + f.relative_to(ROOT).as_posix())
-        z.write(icon, "resources/icon.png")
-    icon.unlink()
+        z.write(ROOT / "icon-64.png", "resources/icon.png")
     return out
 
 

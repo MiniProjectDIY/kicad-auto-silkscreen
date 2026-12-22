@@ -116,7 +116,10 @@ def test_screenshot(app, tmp_path):
 def test_popup_menu_keyboard_choice(app, tmp_path):
     from silk_placer import menu
     root = Path(__file__).resolve().parent.parent
-    sim = wx.UIActionSimulator()
+    try:
+        sim = wx.UIActionSimulator()
+    except NotImplementedError:
+        pytest.skip("this wxPython build has no UIActionSimulator (KiCad's own)")
 
     def pick():                      # header, separator are skipped by the arrow keys
         for k in (wx.WXK_DOWN, wx.WXK_DOWN):
