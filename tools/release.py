@@ -4,7 +4,7 @@
     python tools/release.py --publish     # the same, then create release v<version>
     python tools/release.py --publish --notes "what changed"
 
-The version is `__version__` in silk_placer/__init__.py: raise it, commit and
+The version is `__version__` in src/silk_placer/__init__.py: raise it, commit and
 push, then run this. The release gets the PCM zip attached, and GitHub creates
 the tag on the pushed commit.
 
@@ -28,14 +28,16 @@ from build_pcm import ROOT, __version__, build  # noqa: E402
 TAG = f"v{__version__}"
 
 NOTES = """\
-## 安装
+## Installation
 
-下载下面的 `{asset}`（不是 Source code），在 KiCad 主窗口打开「插件和内容管理器」→「从文件安装…」选择它，\
-然后重启 PCB 编辑器。
+Download `{asset}` below (not the source code). In the KiCad main window, open the Plugin and Content Manager,
+choose "Install from File…" and select it, then restart the PCB editor.
 
-需要 KiCad 9.0.1 及以上，并在 首选项 → 插件 里启用 KiCad API 服务器。
+Requires KiCad 9.0.1 or later with Preferences → Plugins → Enable KiCad API server turned on.
 
-## 更新内容
+[Chinese documentation]({url}/blob/{tag}/README.zh-CN.md)
+
+## Changes
 
 {changes}
 """
@@ -65,7 +67,7 @@ def blockers() -> List[str]:
     if not git("branch", "--remotes", "--contains", "HEAD"):
         out.append("the current commit is not on GitHub yet; run git push")
     if git("ls-remote", "--tags", "origin", f"refs/tags/{TAG}"):
-        out.append(f"{TAG} is already released; raise __version__ in silk_placer/__init__.py")
+        out.append(f"{TAG} is already released; raise __version__ in src/silk_placer/__init__.py")
     if call("gh", "auth", "status").returncode:
         out.append("not signed in to GitHub; run gh auth login")
     return out
@@ -106,7 +108,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"nothing published; add --publish to create release {TAG}")
         return 0
 
-    notes = NOTES.format(asset=package.name, changes=args.notes or changes())
+    url = call("gh", "repo", "view", "--json", "url", "--jq", ".url").stdout.strip()
+    notes = NOTES.format(asset=package.name, url=url, tag=TAG, changes=args.notes or changes())
     r = call("gh", "release", "create", TAG, str(package), "--target", git("rev-parse", "HEAD"),
              "--title", f"Silk Placer {__version__}", "--notes-file", "-", stdin=notes)
     if r.returncode:

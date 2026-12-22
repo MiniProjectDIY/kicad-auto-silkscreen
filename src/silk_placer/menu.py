@@ -13,16 +13,18 @@ import os
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
+from .i18n import N_, tr
+
 log = logging.getLogger("silk_placer")
 
 # (id, label, icon file, runner key)
 ITEMS = [
-    ("place", "自动摆放位号", "icon-24.png"),
-    ("restore", "还原位号丝印…", "icon-restore-24.png"),
-    ("failures", "放不下的位号…", None),
+    ("place", N_("Auto-place references"), "icon-24.png"),
+    ("restore", N_("Restore references…"), "icon-restore-24.png"),
+    ("failures", N_("Unplaced references…"), None),
     None,
-    ("settings", "设置…", "icon-cfg-24.png"),
-    ("log", "查看上次运行日志", None),
+    ("settings", N_("Settings…"), "icon-cfg-24.png"),
+    ("log", N_("Show the last log"), None),
 ]
 
 
@@ -33,11 +35,11 @@ def selection_summary(board, parts=()) -> Tuple[int, str]:
         uids, kinds = selected_footprint_uids(board, parts)
     except Exception as e:
         log.warning("could not read selection: %s", e)
-        return 0, "处理范围：全板"
+        return 0, tr("Scope: whole board")
     n = len(uids) or sum(kinds.values())
     if n:
-        return n, f"已选中 {n} 个元件 → 只处理选中的"
-    return 0, "未选中任何元件 → 处理全板"
+        return n, tr("Selected: {n} → only these are processed", n=n)
+    return 0, tr("Nothing selected → whole board")
 
 
 def choose(header: str, plugin_root: Path) -> Optional[str]:
@@ -63,7 +65,7 @@ def choose(header: str, plugin_root: Path) -> Optional[str]:
             menu.AppendSeparator()
             continue
         key, label, icon = entry
-        item = wx.MenuItem(menu, wx.ID_ANY, label)
+        item = wx.MenuItem(menu, wx.ID_ANY, tr(label))
         if icon and (plugin_root / icon).exists():
             img = wx.Image(str(plugin_root / icon))
             item.SetBitmap(wx.Bitmap(img.Scale(size, size, wx.IMAGE_QUALITY_HIGH)))
@@ -92,7 +94,7 @@ def open_file(path: Path) -> None:
 
 def menu_main(runners: dict, plugin_root: Path, connect: Callable) -> int:
     """`runners` maps item ids to zero-arg callables returning an exit code."""
-    header = "处理范围：全板"
+    header = tr("Scope: whole board")
     try:
         board = connect().get_board()
         _, header = selection_summary(board)

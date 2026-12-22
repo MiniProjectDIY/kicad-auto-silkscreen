@@ -4,13 +4,13 @@ __pycache__/
 .pytest_cache/
 .venv/
 
-# build output (tools/build_pcm.py)
-dist/
+# built packages (tools/build_pcm.py); published ones are attached to the GitHub releases
+/release/
 
 # written by the plugin at run time
-/config.json
-/last_*.log
-/last_*.json
+/src/config.json
+/src/last_*.log
+/src/last_*.json
 
 # local backups
 *.bak

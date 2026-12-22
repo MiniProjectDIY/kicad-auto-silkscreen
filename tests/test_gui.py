@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 wx = pytest.importorskip("wx")
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from silk_placer.gui import FIELDS, SettingsDialog  # noqa: E402
 from silk_placer.settings_store import SettingsStore  # noqa: E402
@@ -51,7 +51,7 @@ def test_toggle_vias_and_save_to_project(app, tmp_path):
         dlg.controls["avoid_vias"].SetValue(False)
         dlg.controls["clearance.pad"].SetValue(0.2)
         order = dlg.controls["directions"]
-        order.list.SetSelection(3)                 # "下" -> move to the top
+        order.list.SetSelection(3)                 # "Below" -> move to the top
         for _ in range(3):
             order._move(-1)
         dlg.scope.SetSelection(0)
@@ -83,8 +83,62 @@ def test_validation_blocks_empty_sides(app, tmp_path, monkeypatch):
         dlg._on_save(None)
     finally:
         dlg.Destroy()
-    assert shown and "至少选择一面" in shown[0]
+    assert shown and "at least one board side" in shown[0]
     assert not (tmp_path / "proj" / "silk_placer.json").exists()
+
+
+def test_dialogs_in_chinese(app, tmp_path):
+    from silk_placer import i18n
+    from silk_placer.gui import FailuresDialog
+    i18n.set_language("zh_CN")
+    store, dlg = make(tmp_path)
+    failures = FailuresDialog(None, failure_data(), FakeSelector())
+    try:
+        assert dlg.GetTitle() == "Silk Placer 设置"
+        assert dlg.controls["avoid_vias"].GetLabel() == "避让过孔"
+        assert dlg.controls["directions"].list.GetString(0) == "上"
+        assert dlg.collect() == store.effective()
+        failures.list.Select(0)
+        failures._select_current()
+        assert any("范围：全板" in c.GetLabel() for c in failures.GetChildren())
+        assert failures.list.GetItemText(0, 2) == "U45、板面丝印/文字"      # stored in English, shown translated
+        assert "U45：挡住 308 个位置（丝印 263、焊盘 202）" in failures.detail.GetValue()
+    finally:
+        dlg.Destroy()
+        failures.Destroy()
+
+
+def test_choosing_a_language_applies_to_all_projects_and_survives_reset(app, tmp_path):
+    from silk_placer import i18n
+    store, dlg = make(tmp_path)
+    try:
+        dlg.controls["language"].SetSelection(list(i18n.available()).index("zh_CN"))
+        dlg.controls["avoid_vias"].SetValue(False)
+        dlg._on_reset(None)                                    # placement settings only
+        assert dlg.collect().language == "zh_CN" and dlg.collect().avoid_vias is True
+        dlg.scope.SetSelection(0)                              # this project
+        dlg._on_save(None)
+    finally:
+        dlg.Destroy()
+    assert json.loads((tmp_path / "plugin" / "config.json").read_text("utf-8")) == {"language": "zh_CN"}
+    assert not (tmp_path / "proj" / "silk_placer.json").exists()
+
+
+@pytest.mark.parametrize("text", ["References may sit on top of vias, but not on pads or on the board edge.",
+                                  "关闭后位号可以压在过孔上，适用于塞孔、树脂填充或过孔盖油（KiCad）的工艺。"])
+def test_wrapping_keeps_words_whole_and_lines_short(app, text):
+    from silk_placer.gui import wrap_text
+    frame = wx.Frame(None)
+    try:
+        lines = wrap_text(frame, text, 120).split("\n")
+        assert len(lines) > 2
+        assert "".join(lines).replace(" ", "") == text.replace(" ", "")          # nothing lost
+        assert all(frame.GetTextExtent(l).width <= 150 for l in lines)
+        assert not any(l[0] in "，。、）" for l in lines)
+        if text.isascii():
+            assert " ".join(lines) == text                                       # only broken at spaces
+    finally:
+        frame.Destroy()
 
 
 @pytest.mark.skipif(not os.environ.get("SILK_SCREENSHOT"), reason="set SILK_SCREENSHOT=dir to capture")
@@ -115,7 +169,7 @@ def test_screenshot(app, tmp_path):
 
 def test_popup_menu_keyboard_choice(app, tmp_path):
     from silk_placer import menu
-    root = Path(__file__).resolve().parent.parent
+    root = Path(__file__).resolve().parent.parent / "src"
     try:
         sim = wx.UIActionSimulator()
     except NotImplementedError:
@@ -126,7 +180,7 @@ def test_popup_menu_keyboard_choice(app, tmp_path):
             sim.KeyDown(k); sim.KeyUp(k); wx.Yield()
         sim.KeyDown(wx.WXK_RETURN); sim.KeyUp(wx.WXK_RETURN)
     wx.CallLater(600, pick)
-    key = menu.choose("未选中任何元件 → 处理全板", root)
+    key = menu.choose("Nothing selected → whole board", root)
     assert key in ("place", "restore")                 # depends on which item GTK pre-highlights
 
     wx.CallLater(600, lambda: (sim.KeyDown(wx.WXK_ESCAPE), sim.KeyUp(wx.WXK_ESCAPE)))
@@ -142,7 +196,7 @@ def test_restore_dialog_skips_net_ties_by_default(app):
     dlg = RestoreDialog(None, items)
     try:
         assert [it.ref for it in dlg.chosen()] == ["R2", "C1"]
-        assert "将还原 2 个位号" in dlg.count.GetLabel()
+        assert dlg.count.GetLabel() == "References to restore: 2"
         dlg.skip_masked.SetValue(False); dlg._apply_skip()
         assert len(dlg.chosen()) == 3
         dlg._set_all(False)
@@ -163,10 +217,10 @@ class FakeSelector:
 
 
 def failure_data():
-    return {"board": "b", "scope": "全板", "time": "2026-10-14 13:40", "items": [
+    return {"board": "b", "selected": 0, "time": "2026-10-14 13:40", "items": [
         {"ref": "R142", "uid": "u142", "action": "keep_misleading", "note": "",
          "blockers": [{"owner": "U45", "uid": "u45", "kinds": {"silk": 263, "pad": 202}, "n": 308},
-                      {"owner": "板面丝印/文字", "uid": None, "kinds": {"silk": 12}, "n": 12}]},
+                      {"owner": "board silkscreen/text", "uid": None, "kinds": {"silk": 12}, "n": 12}]},
         {"ref": "TP4", "uid": "utp4", "action": "", "note": "blocked", "blockers": []}]}
 
 
@@ -176,11 +230,11 @@ def test_failures_dialog_selects_part_and_blockers(app):
     dlg = FailuresDialog(None, failure_data(), sel)
     try:
         assert dlg.list.GetItemCount() == 2
-        assert dlg.list.GetItemText(0, 2) == "U45、板面丝印/文字"
+        assert dlg.list.GetItemText(0, 2) == "U45, board silkscreen/text"
         dlg.list.Select(0)
         dlg._select_current()
         assert sel.calls[-1] == ["u142", "u45"]                    # board-level owners have no uid
-        assert "U45：挡住 308 个位置（丝印 263，焊盘 202）" in dlg.detail.GetValue()
+        assert "U45: 308 positions blocked (silkscreen 263, pad 202)" in dlg.detail.GetValue()
         dlg.with_blockers.SetValue(False)
         dlg._select_current()
         assert sel.calls[-1] == ["u142"]
@@ -190,7 +244,7 @@ def test_failures_dialog_selects_part_and_blockers(app):
         assert sel.focus_calls[-1] is False
         dlg._select_all()
         assert sel.calls[-1] == ["u142", "utp4"]
-        assert "已在板上选中 2 个器件" in dlg.status.GetLabel()
+        assert dlg.status.GetLabel() == "Selected on the board: 2"
     finally:
         dlg.Destroy()
 
@@ -201,7 +255,7 @@ def test_progress_window_updates_and_cancel_raises(app):
     win = ProgressWindow("Silk Placer", "x")
     try:
         progress.set_handler(win.update, win.close)
-        progress.phase(0.1, 0.5, "摆放位号", ticks=True)
+        progress.phase(0.1, 0.5, "Placing references", ticks=True)
         progress.tick(1, 4)
         assert win.dlg.GetValue() > 0
         win.dlg.Update(10, "")                    # still running

@@ -12,6 +12,8 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Dict, List
 
+from .i18n import available
+
 
 PROJECT_CONFIG_NAME = "silk_placer.json"   # per-project overrides, next to the .kicad_pro
 
@@ -39,6 +41,7 @@ def _default_clearance() -> Dict[str, float]:
 
 @dataclass
 class PlacerConfig:
+    language: str = "en"                # interface language (see i18n.py); plugin-wide, not per project
     strategy: str = "rule"
     order: str = "area_desc"            # see engine.ORDERINGS
 
@@ -175,6 +178,8 @@ class PlacerConfig:
         return cls.from_dict(merged)
 
     def validate(self) -> None:
+        if self.language not in available():
+            raise ValueError("language must be " + " | ".join(available()))
         if self.orientation not in ("follow", "auto", "horizontal", "keep"):
             raise ValueError("orientation must be follow | auto | horizontal | keep")
         # "fab" (move to the Fab layer) was removed in 0.8.3; old config files keep working

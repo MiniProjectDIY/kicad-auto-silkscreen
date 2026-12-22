@@ -19,6 +19,7 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from .config import PlacerConfig
 from .geometry import Rect
+from .i18n import N_, tr
 from .model import BoardModel, Obstacle, ObstacleKind, Part, Placement, Side
 from . import progress
 from .spatial import GridIndex
@@ -406,7 +407,7 @@ def group_far(ctx: PlacementContext, cfg: PlacerConfig, parts: Dict[str, Part],
     clusters = [c for c in _failed_clusters(parts, failed, cfg.group_link_gap) if len(c) <= GROUP_MAX_MEMBERS]
     t0 = time.perf_counter()
     for k, members in enumerate(clusters, 1):
-        progress.step(k, len(clusters), "成组摆放挨在一起的位号")
+        progress.step(k, len(clusters), tr("Placing groups"))
         comp = _group_companions(cfg, parts, by_ref, members) if cfg.group_companions else []
         comp = comp[:max(0, GROUP_MAX_MEMBERS - len(members))]
         done = _place_group(ctx, cfg, parts, by_ref, members, comp)
@@ -475,7 +476,7 @@ def refine_relative_positions(ctx: PlacementContext, cfg: PlacerConfig, parts: D
         moved = 0
         ordered = sorted(scored, reverse=True)
         for k, (pen_old, ref) in enumerate(ordered, 1):
-            progress.step(k, len(ordered), f"按邻居位号微调相对位置（第 {rnd + 1}/{REFINE_ROUNDS} 轮）",
+            progress.step(k, len(ordered), tr("Fine-tuning far references (round {i}/{n})", i=rnd + 1, n=REFINE_ROUNDS),
                           part=rnd, parts=REFINE_ROUNDS)
             if pen_old <= 0:
                 break
@@ -741,7 +742,7 @@ def align_labels(ctx: PlacementContext, cfg: PlacerConfig, parts: Dict[str, Part
     t0 = time.perf_counter()
     moved = 0
     for k, ref in enumerate(todo, 1):
-        progress.step(k, len(todo), "让同一排的位号摆在同一侧")
+        progress.step(k, len(todo), tr("Aligning references in rows"))
         old = by_ref[ref]
         part = parts[ref]
         target = target_of(ref)
@@ -1003,7 +1004,7 @@ def run(board: BoardModel, cfg: PlacerConfig,
     t0 = time.perf_counter()
     if cfg.order not in ORDERINGS:
         raise ValueError(f"Unknown order '{cfg.order}'. Available: {sorted(ORDERINGS)}")
-    progress.phase(0.06, 0.09, "准备数据…")
+    progress.phase(0.06, 0.09, tr("Preparing data…"))
     sanitize(board, cfg)
     to_place, fixed, skipped = select_parts(board, cfg, only_uids)
     log.info("to place: %d  (fixed: %d)%s", len(to_place), len(fixed),
@@ -1023,39 +1024,39 @@ def run(board: BoardModel, cfg: PlacerConfig,
         ordered = order_most_constrained(ctx, strategy, to_place)
     else:
         ordered = ORDERINGS[cfg.order](to_place)
-    progress.phase(0.09, 0.38, "摆放位号", ticks=True)
+    progress.phase(0.09, 0.38, tr("Placing references"), ticks=True)
     placements = strategy.place(ctx, ordered)
     by_part = {p.ref: p for p in to_place}
     n_failed = sum(1 for p in placements if not p.ok)
     if n_failed:
         log.info("%d of %d not placed in the first pass", n_failed, len(placements))
     if cfg.local_repair:
-        progress.phase(0.38, 0.46, "挪动邻近位号腾出空间")
+        progress.phase(0.38, 0.46, tr("Moving nearby references to make room"))
         placements = local_repair(ctx, strategy, by_part, placements)
     if cfg.group_far:
-        progress.phase(0.46, 0.50, "成组摆放")
+        progress.phase(0.46, 0.50, tr("Placing groups"))
         placements = group_far(ctx, cfg, by_part, placements)
     if cfg.far_search:
-        progress.phase(0.50, 0.58, "到更远处寻找位置", ticks=True)
+        progress.phase(0.50, 0.58, tr("Searching further away"), ticks=True)
         placements = far_search(ctx, cfg, by_part, placements)
     if cfg.push_away:
-        progress.phase(0.58, 0.68, "挪开遮挡的位号")
+        progress.phase(0.58, 0.68, tr("Pushing blocking references away"))
         placements = push_away(ctx, cfg, by_part, placements)
     if cfg.relax_on_fail:
-        progress.phase(0.68, 0.78, "放宽间距再试", ticks=True)
+        progress.phase(0.68, 0.78, tr("Trying smaller clearances"), ticks=True)
         placements = relaxed_pass(ctx, cfg, by_part, placements)
     if cfg.align_labels:
-        progress.phase(0.78, 0.80, "让同一排的位号摆在同一侧")
+        progress.phase(0.78, 0.80, tr("Aligning references in rows"))
         placements = align_labels(ctx, cfg, by_part, placements)
     if cfg.refine_relpos and cfg.w_relpos > 0:
-        progress.phase(0.80, 0.90, "按邻居位号微调相对位置")
+        progress.phase(0.80, 0.90, tr("Fine-tuning far references"))
         placements = refine_relative_positions(ctx, cfg, by_part, placements)
     if cfg.on_fail == "keep":
-        progress.phase(0.90, 0.93, "检查冲突")
+        progress.phase(0.90, 0.93, tr("Checking for conflicts"))
         placements = resolve_kept_failures(ctx, strategy, {p.ref: p for p in to_place}, placements)
         placements = make_room_for_misleading(ctx, strategy, by_part, placements)
 
-    progress.phase(0.93, 0.97, "校验结果")
+    progress.phase(0.93, 0.97, tr("Checking the result"))
     if len(to_place) <= SMALL_RUN:
         log_choices(ctx, strategy, by_part, placements)
     result = RunResult(placements, skipped, checker.stats,
@@ -1090,12 +1091,16 @@ def log_choices(ctx: PlacementContext, strategy, parts: Dict[str, Part],
         log.info(line)
 
 
-KIND_ZH_SHORT = {"pad": "焊盘", "via": "过孔", "silk": "丝印", "ref": "位号", "mask": "阻焊开窗",
-                 "edge": "板框", "outside_board": "板外", "keepout": "禁布区", "courtyard": "courtyard",
-                 "ambiguous": "离别的器件更近", "order": "与邻居位号顺序颠倒"}
-BOARD_LEVEL = {"silk": "板面丝印/文字", "via": "过孔", "edge": "板框", "outside_board": "板框",
-               "mask": "板面阻焊开窗", "keepout": "禁布区", "ref": "其他位号", "pad": "焊盘"}
-LEGIBILITY = "归属规则"
+# English in logs and reports; the dialogs translate them when shown
+KIND_LABEL = {"pad": N_("pad"), "via": N_("via"), "silk": N_("silkscreen"), "ref": N_("reference"),
+              "mask": N_("mask opening"), "edge": N_("board edge"), "outside_board": N_("off the board"),
+              "keepout": N_("keepout"), "courtyard": N_("courtyard"),
+              "ambiguous": N_("closer to another part"), "order": N_("order swapped with a neighbour")}
+BOARD_LEVEL = {"silk": N_("board silkscreen/text"), "via": N_("via"), "edge": N_("board edge"),
+               "outside_board": N_("board edge"), "mask": N_("board mask opening"), "keepout": N_("keepout"),
+               "ref": N_("other references"), "pad": N_("pad")}
+OWN_PART = N_("the part itself")
+LEGIBILITY = N_("rules against mix-ups")
 
 
 def explain_failure(ctx: PlacementContext, strategy, part: Part,
@@ -1104,7 +1109,7 @@ def explain_failure(ctx: PlacementContext, strategy, part: Part,
     touches (not just the first hit), grouped by the footprint that owns the
     obstacle. Returns [{"owner", "kinds": {kind: n}, "n"}] with n = number of
     candidate spots that owner blocks, most blocking first. Owner is a
-    reference, "自身" for the part's own silkscreen, or a board-level label."""
+    reference, OWN_PART for the part's own silkscreen, or a board-level label."""
     gen = getattr(strategy, "generator", None)
     if gen is None:
         return []
@@ -1126,7 +1131,7 @@ def explain_failure(ctx: PlacementContext, strategy, part: Part,
             if kind in cfg.ignored_kinds or (kind == "ref" and ob.owner == part.ref):
                 continue
             if c.rect.intersects(orect, cfg.clearance_for(kind)):
-                owner = ("自身" if ob.owner == part.ref else ob.owner) or BOARD_LEVEL.get(kind, kind)
+                owner = (OWN_PART if ob.owner == part.ref else ob.owner) or BOARD_LEVEL.get(kind, kind)
                 hits.add((owner, kind))
         if not hits and ctx.legibility is not None:
             why = ctx.legibility.check(part, c.rect)
@@ -1140,11 +1145,12 @@ def explain_failure(ctx: PlacementContext, strategy, part: Part,
 
 
 def blockers_text(blockers: List[dict], limit: int = 5) -> str:
+    """Short English summary for the log."""
     out = []
     for b in blockers[:limit]:
-        kinds = "/".join(KIND_ZH_SHORT.get(k, k) for k in b["kinds"])
-        out.append(f"{b['owner']}（{kinds}）")
-    return "、".join(out) + (" …" if len(blockers) > limit else "")
+        kinds = "/".join(KIND_LABEL.get(k, k) for k in b["kinds"])
+        out.append(f"{b['owner']} ({kinds})")
+    return ", ".join(out) + (" …" if len(blockers) > limit else "")
 
 
 def explain_failures(ctx: PlacementContext, strategy, parts: Dict[str, Part],
@@ -1153,10 +1159,10 @@ def explain_failures(ctx: PlacementContext, strategy, parts: Dict[str, Part],
     n = 0
     todo = [pl for pl in placements if not pl.ok and pl.ref in parts]
     for k, pl in enumerate(todo, 1):
-        progress.step(k, len(todo), "分析放不下的位号")
+        progress.step(k, len(todo), tr("Analysing unplaced references"))
         pl.blockers = explain_failure(ctx, strategy, parts[pl.ref])
         if pl.blockers:
-            pl.note += "; 主要阻挡: " + blockers_text(pl.blockers)
+            pl.note += "; mainly blocked by: " + blockers_text(pl.blockers)
             n += 1
     if n:
         log.info("explained %d unplaced references in %.2fs", n, time.perf_counter() - t0)
@@ -1217,10 +1223,6 @@ def validate(board: BoardModel, cfg: PlacerConfig, placements: List[Placement],
 # Overlap report for references that are NOT re-placed (e.g. after resizing)
 # ---------------------------------------------------------------------------
 
-KIND_ZH = {"pad": "焊盘", "via": "过孔", "silk": "丝印", "ref": "位号", "mask": "阻焊开窗",
-           "edge": "板框", "outside_board": "板外", "keepout": "禁布区"}
-
-
 def overlaps_for(board: BoardModel, cfg: PlacerConfig, rects: Dict[str, Rect]) -> Set[Tuple[str, str, str]]:
     """Actual overlaps (zero clearance) of the given reference rects with
     obstacles and with every other visible reference. Courtyards are ignored
@@ -1259,8 +1261,8 @@ def new_overlaps(board: BoardModel, cfg: PlacerConfig, new_rects: Dict[str, Rect
     after = overlaps_for(board, cfg, new_rects)
     by_ref: Dict[str, List[str]] = {}
     for ref, kind, other in sorted(after - before):
-        label = KIND_ZH.get(kind, kind) + (f" {other}" if other and kind == "ref" else "")
+        label = KIND_LABEL.get(kind, kind) + (f" {other}" if other and kind == "ref" else "")
         by_ref.setdefault(ref, [])
         if label not in by_ref[ref]:
             by_ref[ref].append(label)
-    return [f"{ref}（{'、'.join(v)}）" for ref, v in by_ref.items()]
+    return [f"{ref} ({', '.join(v)})" for ref, v in by_ref.items()]

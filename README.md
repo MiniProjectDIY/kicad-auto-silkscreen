@@ -1,279 +1,340 @@
-# Silk Placer — KiCad 丝印位号自动摆放（v0.1 粗略版）
+# Silk Placer – automatic reference designator placement for KiCad
 
-基于 KiCad 官方 IPC API（`kicad-python` / `kipy`），按规则自动摆放丝印位号：
-优先放在 courtyard 上方，其次左、右、下；避开焊盘、过孔、其他元件 courtyard、
-已有丝印、其他位号和板框。所有改动作为**一次撤销步骤**提交，Ctrl+Z 可整体回退。
+**English** | [中文](README.zh-CN.md)
 
-> 状态：算法部分已在合成测试板上验证（含密集网格压力测试），KiCad 读写层
-> 已用真实 kipy 对象 + 模拟 board 测过数据模型和提交流程，**还没有在真实运行的
-> KiCad 上跑过**。第一次请先用 `--dry-run --preview` 看效果，并备份 PCB。
+Places silkscreen reference designators by rule, using KiCad's official IPC API (`kicad-python` / `kipy`):
+preferably above the courtyard, then left, right and below, while avoiding pads, vias, the courtyards of other
+parts, existing silkscreen, other references and the board edge. All changes are written as **one undo step**, so
+a single Ctrl+Z takes everything back.
 
-## 环境要求
+> Status: tested on a real board (231 footprints) with KiCad 10.0.9. KiCad 9 has not been tried yet.
+> Back up your PCB before the first run, or look at the result first with `--dry-run --preview`.
 
-- KiCad 9.0.1 及以上（推荐 10.x），在 **首选项 → 插件 → 启用 KiCad API 服务器**
-- Python 3.9+，`kicad-python >= 0.4`
+## Requirements
 
-## 两种用法
+- KiCad 9.0.1 or later (10.x recommended), with **Preferences → Plugins → Enable KiCad API server** turned on
+- Python 3.9+, `kicad-python >= 0.4`
 
-### A. 作为 KiCad 插件（工具栏按钮）
+## Two ways to use it
 
-**推荐：插件和内容管理器安装**
+### A. As a KiCad plugin (toolbar button)
 
-1. KiCad 主窗口 → 插件和内容管理器 → 「从文件安装…」，选
-   `dist/silk-placer-pcm-<版本>.zip`（不是源码 zip；用 `python tools/build_pcm.py` 生成）。
-2. 重启 PCB 编辑器。KiCad 会在后台建虚拟环境并安装 `requirements.txt`，第一次可能要等一会儿。
+**Recommended: install with the Plugin and Content Manager**
 
-**或者手动安装**：把源码里的 `plugin.json`、`menu.py`、`place.py`、`settings.py`、
-`requirements.txt`、图标和 `silk_placer/` 放进插件目录下的一个子文件夹：
-- Windows：`文档\KiCad\<版本>\plugins\silk-placer\`
-- macOS：`~/Documents/KiCad/<版本>/plugins/silk-placer/`
-- Linux：`~/.local/share/KiCad/<版本>/plugins/silk-placer/`
+1. KiCad main window → Plugin and Content Manager → "Install from File…", then choose
+   `silk-placer-pcm-<version>.zip` from the GitHub release, or build it yourself
+   (`python tools/build_pcm.py` writes it to `release/`). Don't use the source code zip.
+2. Restart the PCB editor. KiCad creates a virtual environment in the background and installs
+   `requirements.txt`; the first time this can take a while.
 
-装好后工具栏上只有一个 **Silk Placer** 按钮，点击后在鼠标处弹出菜单：
+**Or install by hand**: copy the contents of `src/` into a subfolder of the plugin folder:
+- Windows: `Documents\KiCad\<version>\plugins\silk-placer\`
+- macOS: `~/Documents/KiCad/<version>/plugins/silk-placer/`
+- Linux: `~/.local/share/KiCad/<version>/plugins/silk-placer/`
 
-- **自动摆放位号**
-- **还原位号丝印…**（见下文）
-- **设置…**（见下文「设置」）
-- **查看上次运行日志**
+The toolbar then has a single **Silk Placer** button. It opens a menu at the mouse pointer:
 
-**处理范围自动判断**：选中了元件（选封装、它的位号文字或焊盘都行）就只处理选中的，
-什么都没选就处理全板。菜单第一行会显示这次的范围，例如「已选中 3 个元件 → 只处理选中的」。
+- **Auto-place references**
+- **Restore references…** (see below)
+- **Unplaced references…**: goes through the references that found no position in the last run, and selects what
+  blocks them on the board
+- **Settings…** (see "Settings")
+- **Show the last log**
 
-> KiCad 的 `plugin.json` 没有下拉菜单，IPC 插件每个动作只能是一个工具栏按钮，所以菜单是插件自己弹出的。
-> 三个功能也各自注册成了插件动作，默认不显示按钮；想要单独的按钮，可以在 首选项 → 插件 里勾选。
+**What gets processed**: if parts are selected (the footprint, its reference text or a pad), only those; otherwise
+the whole board. The first line of the menu shows it, for example "Selected: 3 → only these are processed".
 
-运行结束（或出错）会弹一个小窗口显示结果。插件安装目录里会留下：
-- `last_run.log`：每一步的耗时、选中了什么、用了哪些设置、摆放报告；出错时有完整的错误回溯
-- `last_board.json`：本次读到的板子快照，可以用 `--from-snapshot` 离线复现问题
+> `plugin.json` has no dropdown menus: each action of an IPC plugin can only be one toolbar button, so the plugin
+> opens the menu itself. Placing, restoring and the settings are also registered as actions of their own, without
+> a button by default. To get separate buttons, turn them on in Preferences → Plugins.
 
-> KiCad 9/10 不会把 `plugin.json` 里的 `args` 传给 Python 插件，所以每个动作各有一个入口脚本。
+A small window shows the result (or the error) when a run ends. The plugin folder then contains:
+- `last_run.log`: how long each step took, what was selected, which settings were used and the placement report;
+  after an error, also the full traceback. Logs are always in English.
+- `last_board.json`: a snapshot of the board as it was read, to reproduce problems offline with `--from-snapshot`
 
-### B. 命令行（推荐调试时用）
+> KiCad 9/10 don't pass the `args` from `plugin.json` to Python plugins, so each action has its own entry script.
 
-KiCad 打开 PCB 并开启 API 服务器后：
+### Language
+
+The plugin is in English by default. For Simplified Chinese, open **Settings…** and choose it at the top right, under **Language**. The choice
+applies to all projects, from the next time a window opens.
+
+### B. Command line (recommended for debugging)
+
+With the PCB open in KiCad and the API server enabled:
 
 ```bash
 pip install kicad-python
-cd kicad-silk-placer
+cd kicad-silk-placer/src
 
-python -m silk_placer --dry-run --preview out.svg   # 只计算，出 SVG 预览，不改板
-python -m silk_placer                               # 有选中只处理选中的，否则全板
-python -m silk_placer --all                         # 忽略选中，处理全板
-python -m silk_placer --selection                   # 必须有选中，否则报错
-python -m silk_placer --dump board.json             # 导出板子快照，用于离线调算法
+python -m silk_placer --dry-run --preview out.svg   # only calculate and write an SVG preview; board unchanged
+python -m silk_placer                               # the selection if there is one, otherwise the whole board
+python -m silk_placer --all                         # ignore the selection, process the whole board
+python -m silk_placer --selection                   # requires a selection, otherwise an error
+python -m silk_placer --dump board.json             # save a board snapshot to work on the algorithm offline
 ```
 
-离线（不需要 KiCad）：
+Offline, without KiCad:
 
 ```bash
-python -m silk_placer --from-snapshot board.json --preview out.svg
-python tests/synth_board.py demo.json               # 生成合成测试板
-python -m pytest -q tests                           # 设置窗口的测试需要 wxPython（Linux 下用 xvfb-run）
+cd kicad-silk-placer
+python tests/synth_board.py demo.json               # generate a synthetic test board
+python -m pytest -q tests                           # the dialog tests need wxPython (on Linux: xvfb-run)
+
+cd src
+python -m silk_placer --from-snapshot ../demo.json --preview out.svg
 ```
 
-常用参数：`--config FILE`、`--ignore-vias`、`--side top|bottom|both`、`--orientation follow|auto|horizontal|keep`、
-`--order area_desc|area_asc|position|ref`、`--strategy NAME`、`-v`。
+Common options: `--config FILE`, `--ignore-vias`, `--side top|bottom|both`,
+`--orientation follow|auto|horizontal|keep`, `--order area_desc|area_asc|position|ref|constrained`,
+`--strategy NAME`, `-v`.
 
-## v0.1 摆放规则
+## Placement rules
 
-对每个元件（默认按 courtyard 面积从大到小，大件先占好位置）：
+For each part (by default from the largest courtyard to the smallest, so large parts get their position first):
 
-1. 在 courtyard 外框周围生成候选位置（离 courtyard 0.5 mm 以内按 0.05 mm 细分，再往外按 `gap_step`）：
-   方向（上 → 左 → 右 → 下；竖放器件转 90° 变成 左 → 上 → 下 → 右）× 文字角度（跟随器件方向：只用与器件一致的方向；`follow_fallback` 打开时另一方向作为最后手段）
-   × 间距圈（0.15 mm 起，每 0.2 mm 一圈，最远 1.5 mm）× 沿边滑动（0, ±0.2, ±0.4 … 最多半边长）
-2. 每个候选按代价打分：`方向序号×1.0 + 额外间距×1.5/mm + 滑动×0.8/mm + 竖排0.6`
-3. 取代价最低、通过碰撞检查和**归属检查**的位置，写入索引作为后续元件的障碍物。归属检查（`legibility`，默认开）：
-   - 就近：位号到自己器件 courtyard 的间隙，不能比到其他有位号的器件（courtyard 去掉允许侵入的部分）大出 0.05 mm 以上（`assoc_tolerance`）
-   - 顺序：上下相邻、位号又在同一列的器件，位号的上下顺序必须和器件一致；左右相邻同理
-   宁可摆不上，也不摆到会让人误读的位置
-4. 第一轮摆完后，没摆上的元件再到远处找一轮（`far_search`，默认开，最远 3 mm，加上四个角、不限制滑动）。
-   这一轮在其他元件都摆好之后才做，所以不会抢走别人近处的位置
-5. 还没摆上的，放宽间距再试一轮（`relax_on_fail`，默认开：courtyard 允许侵入 0.35 mm，丝印/位号间距 0.08 mm；
-   焊盘、过孔、板框和归属规则不放宽）
-6. 仍找不到位置的按 `on_fail` 处理。选「保持原位置」时，如果原位置本身会造成误读（离别的器件更近，
-   比如上次运行留下的交叉位置），按 `on_fail_misleading` 处理：默认原地不动，但不算障碍物、不会挤走摆对了的邻居，
-   结果窗口里列为「需要手动调整」；也可以选隐藏。
-   `on_fail` 可选：`keep` 原地不动（默认）/ `hide` 隐藏
+1. Candidate positions are generated around the courtyard, in 0.05 mm steps up to 0.5 mm from it and in `gap_step`
+   steps beyond that: direction (above → left → right → below; for vertical parts turned by 90° to left → above →
+   below → right) × text angle (follows the part; with `follow_fallback` the other direction is the last resort)
+   × distance (from 0.15 mm in steps of 0.2 mm up to 1.5 mm) × sliding along the edge (0, ±0.2, ±0.4 … up to half
+   the edge length)
+2. Each candidate gets a cost: `direction rank × 1.0 + extra distance × 1.5/mm + sliding × 0.8/mm + vertical 0.6`
+3. The cheapest position that passes the collision check and the **legibility check** is taken, and becomes an
+   obstacle for the parts that follow. The legibility check (`legibility`, on by default):
+   - Nearest: the gap between a reference and the courtyard of its own part may not be more than 0.05 mm
+     (`assoc_tolerance`) larger than the gap to any other part with a reference (whose courtyard is reduced by the
+     allowed overlap)
+   - Order: for parts above each other whose references are in the same column, the references must be in the same
+     vertical order as the parts; likewise for parts side by side
 
-障碍物与各自间距（`clearance`，mm）：
+   Better no position than one that gets misread.
+4. After the first round, parts without a position get a search further away (`far_search`, on by default, up to
+   3 mm, with the four corners and without the sliding limit). This happens once all other parts are placed, so it
+   doesn't take nearby positions away from them.
+5. What is still unplaced is tried once more with smaller clearances (`relax_on_fail`, on by default: 0.35 mm of
+   courtyard overlap, 0.08 mm to silkscreen and references; pads, vias, the board edge and the legibility rules
+   are not relaxed).
+6. If there is still no position, `on_fail` decides: `keep` leaves the reference where it is (default), `hide`
+   hides it. With `keep`, if the old position itself is misleading (closer to another part, for example a crossed
+   position from an earlier run), `on_fail_misleading` applies: by default the reference stays, but doesn't count
+   as an obstacle, so it doesn't push out neighbours that are placed correctly, and the result window lists it
+   under "Adjust by hand". It can also be hidden instead.
 
-| 类型 | 来源 | 默认间距 |
+Obstacles and their clearances (`clearance`, mm):
+
+| Kind | Source | Default |
 |---|---|---|
-| pad | 有阻焊开窗的焊盘（按开窗所在的面；范围 = 焊盘 + 阻焊扩展）。盖油、没有开窗的焊盘当作走线，不避让；NPTH 孔两面都避让 | 0.15 |
-| via | 过孔（双面） | 0.10 |
-| courtyard | 元件 courtyard（含自身）；默认允许侵入 0.25 mm。焊盘全部盖油的封装（如 net tie）不避让 | -0.25 |
-| silk | 封装丝印线条、Value 等可见字段、板级丝印图形和文字（文字按实际笔画计算） | 0.15 |
-| ref | 已摆好或不移动的位号 | 0.15 |
-| mask | 板级阻焊开窗图形 | 0.15 |
-| edge | Edge.Cuts（按 1 mm 小段离散，异形板和内部开槽也能避开） | 0.30 |
+| pad | Pads with a solder mask opening (on the side of the opening; area = pad + mask expansion). Pads covered by solder mask count as tracks and are not avoided; NPTH holes are avoided on both sides | 0.15 |
+| via | Vias (both sides) | 0.10 |
+| courtyard | Courtyards of parts, including the part's own; 0.25 mm of overlap is allowed by default. Footprints whose pads are all covered by solder mask (net ties, say) are not avoided | -0.25 |
+| silk | Silkscreen lines of footprints, visible fields such as Value, silkscreen graphics and text on the board (text is measured by its actual strokes) | 0.15 |
+| ref | References that are already placed or don't move | 0.15 |
+| mask | Solder mask openings drawn on the board | 0.15 |
+| edge | Edge.Cuts (split into 1 mm pieces, so irregular outlines and slots inside the board are avoided too) | 0.30 |
 
-`courtyard` 的间距可以设成负数（如 `-0.2`），允许位号压进相邻元件 courtyard 的
-留边区；或在 `ignore_kinds` 里加 `"courtyard"` 完全忽略。
+The `courtyard` clearance can be negative (such as `-0.2`), which lets references reach into the margin of
+neighbouring courtyards. To ignore courtyards completely, add `"courtyard"` to `ignore_kinds`.
 
-不处理的位号：不可见的、不在丝印层的（例如已挪到 Fab 层）、未启用的那一面、
-`skip_locked=true` 时锁定的封装。这些位号保持原样，并作为障碍物参与避让。
+References that are not processed: hidden ones, ones that are not on a silkscreen layer (moved to Fab, say), those
+on a side that is turned off, and those of locked footprints with `skip_locked=true`. They stay as they are and
+count as obstacles.
 
-摆放失败、保持原位置的位号同样算障碍物：如果已经摆好的位号和它重叠，会被拆掉重摆
-（最多 6 轮）；轮数用完仍冲突的，也改为保持原位，保证不会留下新的重叠。结束后的复检也会把留在原位的位号算进去。
+References that could not be placed and keep their position are obstacles as well: placed references that overlap
+them are taken up and placed again (up to 6 rounds). If a conflict remains after that, the reference goes back to
+its original position, so no new overlaps are left behind. The final check includes these references too.
 
-阻焊扩展的来源，优先级从高到低：焊盘自己的设置 → 封装的设置 → 板子设置（Board Setup →
-Solder Mask/Paste）。板子设置通过读取板文件文本获得（IPC API 目前没有直接接口），读不到时按 0。
-设计里阻焊扩展为 0、由板厂自行外扩时，可以在设置里填「阻焊扩展至少按」。
+The mask expansion comes from, in this order: the pad, the footprint, the board (Board Setup → Solder Mask/Paste).
+The board setting is read from the text of the board file, because the IPC API doesn't offer it yet; if that
+fails, 0 is used. If the design has no mask expansion because the board house adds its own, enter their value as
+"Assume at least this mask expansion" in the settings.
 
-想让每次自动摆放都顺带统一字体：在设置窗口「字体」页勾选「自动摆放时统一为此字体」（单独的批量改字号功能已移除，用 KiCad 自带的“编辑文本和图形属性”即可）。
+To give all references the same text size with every run, turn on "Apply this size when placing" on the Text page
+of the settings. (There is no separate bulk resize any more; use KiCad's "Edit Text and Graphics Properties".)
 
-文字尺寸按实际笔画（墨迹）计算，和 KiCad 丝印 DRC 一致；KiCad 的 GetTextExtents 返回的是排版框
-（含下降部和行高余量，0.8 mm 字测出来约 1.46 mm 高），只在取不到笔画时作为后备。
+Text is measured by its actual strokes, like KiCad's silkscreen DRC does. KiCad's GetTextExtents returns the
+layout box (with descenders and line spacing, about 1.46 mm high for 0.8 mm text) and is only used if the strokes
+are not available.
 
-## 还原位号丝印
+## Restoring references
 
-把被隐藏、或者被移到其他层（Fab、User 层、另一面的丝印……）的位号一次性还原：
+Brings back references that were hidden or moved to another layer (Fab, a user layer, the silkscreen of the other
+side …), all at once:
 
-- 范围同样是「有选中就只处理选中的，否则全板」。窗口里逐个列出找到的位号和原因，可以逐个取消
-- 默认排除焊盘全部盖油的器件（如 net tie），它们的位号通常是故意隐藏的
-- 还原 = 设为可见，并移回所在面的丝印层（顶层 F.Silkscreen，底层 B.Silkscreen）
-- 默认勾选「还原后自动摆放这些位号」，还原和摆放是同一个撤销步骤
-- KiCad 的封装位号字段是必需字段，不能真正删除；「删掉」一般就是被隐藏或移了层，这里都能找回
+- As above, only the selected parts if there is a selection, otherwise the whole board. The window lists every
+  reference found and why; each one can be unchecked.
+- Parts whose pads are all covered by solder mask (net ties, say) are left out by default, as their references are
+  usually hidden on purpose.
+- Restoring means making the reference visible and moving it back to the silkscreen of its side (F.Silkscreen or
+  B.Silkscreen).
+- "Then place these references automatically" is on by default. Restoring and placing are one undo step.
+- The reference field of a KiCad footprint is mandatory and can't really be deleted. A "deleted" one is usually
+  hidden or on another layer, and can be recovered here.
 
-命令行：`python restore.py --no-dialog [--include-masked] [--no-place] [--all|--selection]`
+Command line, in `src/`: `python restore.py --no-dialog [--include-masked] [--no-place] [--all|--selection]`
 
-## 设置
+## Settings
 
-从菜单选 **设置…**，打开设置窗口：
+**Settings…** in the menu opens the settings window:
 
-- **保存到**：「当前工程」只影响这块板，「所有工程」改的是插件默认值。
-  工程设置覆盖插件默认值；文件里只存与上一层不同的项，所以以后改插件默认值，
-  没单独设置过的工程也会跟着变。
-- **常规**页：避让过孔、处理哪一面、方向优先级（勾选 + 上移/下移排序）、文字方向、
-  放不下时怎么办、跳过隐藏位号/锁定封装、已合规的位号不移动
-- **间距**页：位号离 courtyard 的间距圈和滑动范围，到各类障碍物的最小间距
-- **字体**页：位号字高 / 字宽 / 线宽，以及「自动摆放时统一为此字体」
-- **高级**页：处理顺序、竖排角度、超大 courtyard 阈值、代价权重
-- **恢复默认**：恢复成上一层的值（工程 → 插件默认值，插件默认值 → 内置默认值）
+- **Save to**: "This project" only affects this board; "All projects" changes the plugin defaults. Project
+  settings override the plugin defaults. The files only store what differs, so a later change of the plugin
+  defaults also reaches projects that never set that value.
+- **Language**, at the top right: applies to all projects, whatever "Save to" says
+- **General**: avoiding vias, board sides, direction priority (check and move up/down), text direction,
+  what to do if nothing fits, hidden references, leaving references alone that are already fine
+- **Spacing**: distances from the courtyard, sliding range, minimum distance to each kind of obstacle
+- **Text**: height, width and line width of the references, and "Apply this size when placing"
+- **Advanced**: processing order, vertical text angle, oversized courtyards, cost weights, what happens when
+  nothing fits, locked footprints
+- **Restore defaults**: goes back to the values below (project → plugin defaults, plugin defaults → built-in
+  defaults); the language stays as it is
 
-设置窗口用的是 KiCad 自带的 wxPython（KiCad 建插件环境时带 `--system-site-packages`，不需要另装）。
+The window uses the wxPython that comes with KiCad (KiCad creates plugin environments with
+`--system-site-packages`, so nothing else needs to be installed).
 
-### 设置文件（一般不用手动改）
+### Settings files (normally no need to edit them)
 
-窗口保存的就是下面两个 JSON 文件，按顺序叠加，后面的覆盖前面的：
+The window saves to the two JSON files below. Later layers override earlier ones:
 
-1. 内置默认值
-2. 插件目录的 `config.json`：所有工程（PCM 更新插件时会保留它）
-3. 工程目录的 `silk_placer.json`（和 `.kicad_pro` 放一起）：只对这块板
-4. 命令行参数，如 `--ignore-vias`、`--orientation`
+1. Built-in defaults
+2. `config.json` in the plugin folder: all projects (kept when the PCM updates the plugin)
+3. `silk_placer.json` in the project folder, next to the `.kicad_pro`: only this board
+4. Command line options such as `--ignore-vias` or `--orientation`
 
-命令行 `--config FILE` 会替代第 2、3 层。拼错的键会直接报错。窗口里没有的项
-（例如 `ignore_kinds`、`strategy`）手写进文件后，用窗口保存也会原样保留。
+`--config FILE` replaces layers 2 and 3. Misspelled keys are reported as an error. Keys the window doesn't show
+(such as `ignore_kinds` or `strategy`) are kept when you save from the window.
 
-| 键 | 说明 |
+| Key | Meaning |
 |---|---|
-| `strategy` | 摆放算法，目前只有 `rule` |
-| `order` | 处理顺序：`area_desc` / `area_asc` / `position` / `ref` / `constrained`（空间最少的先放） |
-| `directions` | 方向优先级，可用 `top bottom left right top_left top_right bottom_left bottom_right` |
-| `gap`, `gap_step`, `max_gap` | 离 courtyard 的间距圈 |
-| `legibility`, `assoc_tolerance` | 防止位号归属混淆（默认开），就近判断容差（默认 0.05 mm） |
-| `relax_on_fail`, `relax_courtyard`, `relax_silk` | 放不下时放宽间距再试一轮（默认开），放宽后的 courtyard / 丝印间距 |
-| `on_fail_misleading` | 放不下且原位置会造成误读时：`keep`（默认，原地不动、不挤走别人、提示手动调整）/ `hide` |
-| `fine_step`, `fine_range` | 离 courtyard 多近以内用细步长（默认 0.05 mm 步长、0.5 mm 范围） |
-| `align_labels`, `align_extra_cost` | 并排的器件，位号摆在同一侧（默认开）；和同排不一致的位号会改到同排的那一侧，挡路的位号让开，代价最多增加 `align_extra_cost`（默认 2.5） |
-| `group_far`, `group_companions`, `group_max_gap` | 挨在一起都放不下的元件，把位号成组摆到附近一块空地，排列和器件一致；夹在中间本来放得下的小器件一起带过去（默认开），空地最远离开器件 6 mm |
-| `far_search`, `far_max_gap` | 没摆上的元件再到远处找一轮（默认开），最远间距（默认 3 mm） |
-| `slide_step`, `slide_extra`, `max_slide` | 沿边滑动步长；默认最多滑到半边长，`slide_extra` 额外放宽，`max_slide` 是硬上限（默认 3 mm，限制大元件的计算量） |
-| `orientation` | `follow`（默认，跟随器件方向：横放器件的位号水平，竖放器件的位号竖排，不混用）/ `auto`（水平优先）/ `horizontal` / `keep`（保持原角度） |
-| `follow_fallback` | `follow` 时，同方向所有位置都放不下才允许改用另一方向，默认 false（不允许） |
-| `square_ratio` | `follow` 时，courtyard 长宽比小于此值的器件（圆形测试点、方形器件）两种文字方向都可以用，默认 1.3 |
-| `rotate_directions` | `follow` 时，竖放器件的方向优先级转 90°（上→左、左→上、右→下、下→右），位号贴着长边，默认 true |
-| `vertical_angle` | 竖排角度，默认 90（从下往上读） |
-| `w_direction`, `w_gap`, `w_slide`, `w_vertical` | 代价权重 |
-| `pad_include_mask`, `mask_expansion_min` | 焊盘按阻焊开窗计算（默认开）；阻焊扩展至少按多少 mm（默认 0） |
-| `avoid_vias` | 默认 true。设为 false 时位号可以压在过孔上（过孔塞孔/填充/盖油的工艺），过孔不再参与避让 |
-| `clearance`, `ignore_kinds` | 见上表；`ignore_kinds` 可写任意障碍类型，如 `["courtyard"]` |
-| `edge_piece_len` | 板框和丝印线条的离散段长 |
-| `max_courtyard_ratio` | courtyard 超过板面积这个比例的元件（外壳、屏蔽罩之类）不当作障碍物，默认 0.3 |
-| `sides` | 处理哪一面 |
-| `skip_hidden`, `skip_locked` | 跳过隐藏位号 / 锁定封装 |
-| `normalize_justify` | 移动后的位号统一改为居中对齐（推荐保持 true） |
+| `language` | Interface language: `en` (default) or `zh_CN`. Only in the plugin's `config.json`; ignored in project files |
+| `strategy` | Placement algorithm; only `rule` so far |
+| `order` | Processing order: `area_desc` / `area_asc` / `position` / `ref` / `constrained` (least free space first) |
+| `directions` | Direction priority, from `top bottom left right top_left top_right bottom_left bottom_right` |
+| `gap`, `gap_step`, `max_gap` | Distances from the courtyard |
+| `legibility`, `assoc_tolerance` | Prevent mix-ups between parts (on by default), and the tolerance for "nearest" (default 0.05 mm) |
+| `relax_on_fail`, `relax_courtyard`, `relax_silk` | Try again with smaller clearances if nothing fits (on by default), and the courtyard / silkscreen clearance used for that |
+| `on_fail_misleading` | Nothing fits and the old position is misleading: `keep` (default: stays, doesn't push others out, listed for manual work) / `hide` |
+| `fine_step`, `fine_range` | Fine steps close to the courtyard (default 0.05 mm steps within 0.5 mm) |
+| `align_labels`, `align_extra_cost` | Same side for the references of parts in a row (on by default): a reference that differs moves to the side the row uses, and references in the way make room, for at most `align_extra_cost` more (default 2.5) |
+| `group_far`, `group_companions`, `group_max_gap` | References of adjacent parts that don't fit go to one free area nearby, arranged like the parts; small parts in between that would fit come along (on by default). The area is at most 6 mm from the parts |
+| `far_search`, `far_max_gap` | Search further away for unplaced references (on by default), and how far (default 3 mm) |
+| `slide_step`, `slide_extra`, `max_slide` | Step for sliding along the edge; up to half the edge length by default, `slide_extra` allows more, `max_slide` is the hard limit (default 3 mm, keeps large parts fast) |
+| `orientation` | `follow` (default: horizontal parts get horizontal references, vertical parts vertical ones) / `auto` (horizontal first) / `horizontal` / `keep` (current angle) |
+| `follow_fallback` | With `follow`: allow the other text direction once nothing fits in the part's own direction (default false) |
+| `square_ratio` | With `follow`: parts whose courtyard aspect ratio is below this (round test points, square parts) may use both text directions (default 1.3) |
+| `rotate_directions` | With `follow`: turn the direction priority by 90° for vertical parts (above→left, left→above, right→below, below→right), so the reference sits along the long side (default true) |
+| `vertical_angle` | Angle of vertical text, default 90 (reads bottom to top) |
+| `w_direction`, `w_gap`, `w_slide`, `w_vertical` | Cost weights |
+| `pad_include_mask`, `mask_expansion_min` | Measure pads by their mask opening (on by default); assume at least this mask expansion in mm (default 0) |
+| `avoid_vias` | Default true. With false, references may cover vias (plugged, filled or tented) and vias are no longer obstacles |
+| `clearance`, `ignore_kinds` | See the table above; `ignore_kinds` accepts any obstacle kind, such as `["courtyard"]` |
+| `edge_piece_len` | Length of the pieces the board edge and silkscreen lines are split into |
+| `max_courtyard_ratio` | Parts whose courtyard covers more than this share of the board (enclosures, shields) are not obstacles (default 0.3) |
+| `sides` | Which board sides to process |
+| `skip_hidden`, `skip_locked` | Skip hidden references / locked footprints |
+| `protect_footprints` | If KiCad only accepts whole footprints, skip those it would change beyond the reference (default true) |
+| `normalize_justify` | Centre-justify moved references (keeping this true is recommended) |
 | `on_fail` | `keep` / `hide` |
-| `ref_text_height`, `ref_text_width`, `ref_text_thickness` | 位号字体（mm） |
-| `resize_on_place` | 自动摆放时把位号统一成上面的字体（默认 false） |
-| `strategy_options` | 交给具体算法的参数，例如 `{"keep_existing_if_valid": true}`：已经合规的位号不动，只修有问题的 |
+| `ref_text_height`, `ref_text_width`, `ref_text_thickness` | Reference text size (mm) |
+| `resize_on_place` | Apply that size when placing (default false) |
+| `strategy_options` | Options for the algorithm, such as `{"keep_existing_if_valid": true}`: leave references alone that are already fine and only fix the others |
 
-## 打包与发布
+## Building and releasing
 
-两个脚本只用 Python 标准库。Windows 上如果 `python` 打不开，换成 `py`。
+Both scripts only need Python's standard library. If `python` doesn't start on Windows, use `py`.
 
-只打包，生成 `dist/silk-placer-pcm-<版本>.zip`，用于「从文件安装…」：
+To only build the package for "Install from File…", `release/silk-placer-pcm-<version>.zip`:
 
 ```bash
 python tools/build_pcm.py
 ```
 
-发布到 GitHub Release（需要 git 和 `gh`，先运行一次 `gh auth login`）：
+To publish a GitHub release (needs git and `gh`; run `gh auth login` once):
 
-1. 改 `silk_placer/__init__.py` 里的 `__version__`，提交并推送
-2. `python tools/release.py`：检查并打包，不改动 GitHub，会列出还差什么
-3. `python tools/release.py --publish`：创建 Release `v<版本>` 并附上安装包
+1. Raise `__version__` in `src/silk_placer/__init__.py`, commit and push
+2. `python tools/release.py`: checks and builds without changing anything on GitHub, and lists what is missing
+3. `python tools/release.py --publish`: creates release `v<version>` with the package attached
 
-更新内容默认取上次发布以来的提交标题，也可以用 `--notes "…"` 自己写。有未提交的改动、
-提交还没推送、版本已经发布过，都会拒绝发布。当前 Python 装了 pytest 时会先跑测试，没装会提示未运行；
-装了 `jsonschema` 时会按 KiCad 的 schema 校验清单。
+The release notes list the commit subjects since the last release, or your own text with `--notes "…"`. Nothing is
+published if there are uncommitted changes, commits that aren't pushed, or if the version is already released. The
+tests run first if this Python has pytest; otherwise the script says they were not run. With `jsonschema`
+installed, the manifests are checked against KiCad's schemas.
 
-## 代码结构与扩展接口
+The `release/` folder is not in git. The published packages are attached to the GitHub releases.
+
+## Project layout
 
 ```
-silk_placer/
-  geometry.py      Rect、旋转、线段/圆弧离散（纯几何，无依赖）
-  model.py         BoardModel / Part / Obstacle / Placement，可存取 JSON 快照
-  spatial.py       SpatialIndex 接口 + GridIndex 实现（可换 R-tree）
-  config.py        PlacerConfig
-  engine.py        run()：选零件 → 建索引 → 排序 → 调策略 → 独立复检 validate()
-  strategies/
-    base.py        PlacementStrategy、CollisionChecker、PlacementContext、注册表
-    rule_based.py  RingCandidateGenerator + RuleBasedStrategy（v0.1）
-  kicad_io.py      KiCad ↔ BoardModel，唯一依赖 kipy 的模块
-  preview.py       SVG 调试预览
-  settings_store.py 设置分层读写（插件默认 / 工程），只存差异
-  gui.py           wxPython 设置窗口，由 FIELDS 表生成：加选项只需加一行 FieldSpec
-  cli.py           命令行 / 插件入口（run / settings）
-  menu.py          工具栏按钮的弹出菜单
-menu.py, place.py, restore.py, settings.py   插件动作的入口（只有 menu 默认显示按钮）
+README.md, README.zh-CN.md
+src/                   exactly what KiCad gets as the plugin folder
+  plugin.json          plugin manifest
+  menu.py, place.py, restore.py, settings.py   entry scripts of the actions (only the menu has a button by default)
+  main.py              general entry script
+  requirements.txt, config.example.json, icon-*.png
+  silk_placer/
+    geometry.py        Rect, rotation, splitting of lines and arcs (pure geometry, no dependencies)
+    model.py           BoardModel / Part / Obstacle / Placement, JSON snapshots
+    spatial.py         SpatialIndex interface and GridIndex (could be replaced by an R-tree)
+    config.py          PlacerConfig
+    engine.py          run(): select parts → build the index → sort → run the strategy → independent validate()
+    strategies/
+      base.py          PlacementStrategy, CollisionChecker, PlacementContext, registry
+      rule_based.py    RingCandidateGenerator and RuleBasedStrategy
+    kicad_io.py        KiCad ↔ BoardModel, the only module that depends on kipy
+    preview.py         SVG preview for debugging
+    progress.py        progress reports of long runs
+    settings_store.py  layered settings (plugin defaults / project), stores only differences
+    i18n.py, locales/  interface language and translations
+    gui.py             wxPython windows; the settings are generated from the FIELDS table
+    cli.py             command line and plugin entry points
+    menu.py            popup menu of the toolbar button
+tests/
 tools/
-  build_pcm.py     打 PCM 安装包，并按 KiCad 官方 schema 校验 metadata.json 和 plugin.json
-  release.py       检查、打包并创建 GitHub Release
-  schemas/         KiCad 的 pcm.v1 / api.v1 schema
+  build_pcm.py         builds the PCM package and checks metadata.json and plugin.json against KiCad's schemas
+  release.py           checks, builds and creates the GitHub release
+  schemas/             KiCad's pcm.v1 / api.v1 schemas
+release/               built packages (not in git)
 ```
 
-算法和 KiCad 完全解耦：策略只接触 `BoardModel`，所以新算法可以拿 `--dump`
-导出的真实板子快照离线反复跑，用 `--preview` 看结果，`engine.validate()` 会独立
-复检所有重叠，适合做回归测试。
+### Adding a language
 
-新增一个算法：
+Texts are English in the code (`tr("…")`), and the English text is the key of the translation. Copy
+`src/silk_placer/locales/zh_CN.json` to `<code>.json`, change `name` to the language's own name and translate the
+values. The language then shows up in the settings. `tests/test_i18n.py` reports missing and unused texts.
+
+### Adding an algorithm
+
+The algorithm is completely separate from KiCad: a strategy only sees the `BoardModel`. A new one can be run
+offline as often as needed on real board snapshots from `--dump`, with `--preview` to look at the result, and
+`engine.validate()` independently checks for overlaps, which makes it suitable for regression tests.
 
 ```python
-# silk_placer/strategies/my_strategy.py
+# src/silk_placer/strategies/my_strategy.py
 from .base import PlacementStrategy, register
 from .rule_based import RingCandidateGenerator
 
 @register("anneal")
 class AnnealStrategy(PlacementStrategy):
     def place(self, ctx, parts):
-        gen = RingCandidateGenerator(self.cfg)      # 复用候选生成
-        ...                                         # ctx.checker.check(rect, side) 做碰撞
-        ...                                         # ctx.commit / ctx.uncommit 支持拆了重摆
+        gen = RingCandidateGenerator(self.cfg)      # reuse the candidate positions
+        ...                                         # ctx.checker.check(rect, side) for collisions
+        ...                                         # ctx.commit / ctx.uncommit to take up and place again
         return placements
 ```
 
-然后在 `strategies/__init__.py` 里 `from . import my_strategy`，配置里写
-`"strategy": "anneal"` 即可。新算法的参数放在 `strategy_options` 里，想在设置窗口里露出来，
-就在 `gui.FIELDS` 里加一行，例如
-`FieldSpec("strategy_options.iterations", "迭代次数", "float", ADVANCED, "退火")`。处理顺序在 `engine.ORDERINGS` 里加函数，
-障碍物类型在 `model.ObstacleKind` 里加枚举并在 `clearance` 给默认值。
+Then add `from . import my_strategy` to `strategies/__init__.py` and set `"strategy": "anneal"` in the settings
+file. Options of the new algorithm go into `strategy_options`. To show one in the settings window, add a line to
+`gui.FIELDS`, such as `FieldSpec("strategy_options.iterations", "Iterations", "float", ADVANCED, "Annealing")`,
+and its translation. Processing orders are functions in `engine.ORDERINGS`; obstacle kinds are added to
+`model.ObstacleKind`, with a default in `clearance`.
 
-## 已知限制 / 后续方向
+## Known limits and ideas
 
-- 贪心为主：只有与「留在原位的失败位号」冲突时才拆了重摆，其他情况不回溯，结果依赖处理顺序。
-  下一步可做：成排元件对齐、拆了重摆（rip-up）、全局优化（模拟退火等）。
-- 碰撞用轴对齐矩形：非 90° 旋转的元件会偏保守；可换成多边形（shapely）。
-- 文字落在板内开槽**内部**不会被识别（只检查开槽边线）。
-- 规则区域（rule area）、尺寸标注、丝印层上的铺铜还没作为障碍物。
-- 找不到位置时还不会尝试缩小字号。
+- Mostly greedy: references are only taken up and placed again for the cases described above, so the result
+  depends on the processing order. A next step could be global optimisation (simulated annealing, say).
+- Collisions use axis-aligned rectangles, which is conservative for parts at angles other than 90°. Polygons
+  (shapely) could replace them.
+- Text **inside** a slot in the board isn't detected (only the edge of the slot is checked).
+- Rule areas, dimensions and copper zones on the silkscreen layer are not obstacles yet.
+- The text size isn't reduced when no position is found.

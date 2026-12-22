@@ -1,5 +1,6 @@
 {
   "_comment": "Usually edited through the Silk Placer settings dialog. config.json next to plugin.json = all projects; silk_placer.json next to the .kicad_pro = this project. Only keep the keys you change. Units: mm / degrees.",
+  "language": "en",
   "strategy": "rule",
   "order": "area_desc",
   "directions": [

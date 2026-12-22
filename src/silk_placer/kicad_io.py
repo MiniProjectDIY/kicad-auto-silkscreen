@@ -18,6 +18,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from .config import PlacerConfig
 from .geometry import (Rect, arc_points, circle_points, polyline_pieces, rotate_vec,
                        rotated_extents, segment_pieces)
+from .i18n import tr
 from .model import BoardModel, Obstacle, ObstacleKind, Part, Placement, Side
 
 log = logging.getLogger(__name__)
@@ -671,10 +672,10 @@ class RestoreItem:
     def problem(self) -> str:
         parts = []
         if self.hidden:
-            parts.append("已隐藏")
+            parts.append(tr("hidden"))
         if self.layer:
-            parts.append(f"在 {self.layer} 层")
-        return "，".join(parts)
+            parts.append(tr("on {layer}", layer=self.layer))
+        return tr(", ").join(parts)
 
 
 def find_references_to_restore(board, scope: Optional[Set[str]] = None
@@ -794,15 +795,18 @@ WRITE_REPORT: Dict[str, list] = {"lossy": [], "altered": []}
 
 def write_warning() -> str:
     """Text for the result dialog about footprints the last write couldn't leave alone."""
+    def names(refs):
+        return ", ".join(refs[:10]) + (" …" if len(refs) > 10 else "")
     skipped, altered = WRITE_REPORT["lossy"], WRITE_REPORT["altered"]
     out = ""
     if skipped:
-        out += (f"\n\n⚠ {len(skipped)} 个封装没有写入（{', '.join(skipped[:10])}{' …' if len(skipped) > 10 else ''}）："
-                "写回时 KiCad 会改动它们的其他内容（如图形被规整），保存后会提示与库不一致。"
-                "它们的位号保持原样。")
+        out += "\n\n" + tr("⚠ Footprints not written ({n}): {refs}\nKiCad would change other data in them "
+                           "(simplify shapes, say), and they would no longer match the library. "
+                           "Their references stay as they were.", n=len(skipped), refs=names(skipped))
     if altered:
-        out += (f"\n\n⚠ {len(altered)} 个封装在写入时，位号以外的内容也被 KiCad 改动了（{', '.join(altered[:10])}"
-                f"{' …' if len(altered) > 10 else ''}），可能提示与库不一致；可用 Ctrl+Z 撤销。")
+        out += "\n\n" + tr("⚠ KiCad also changed data other than the reference in these footprints ({n}): {refs}\n"
+                           "They may no longer match the library. Ctrl+Z undoes this.",
+                           n=len(altered), refs=names(altered))
     return out
 
 
@@ -844,7 +848,8 @@ def _commit(board, items: List[object], message: str) -> int:
             end_commit(board, commit, message)
         except Exception as e2:
             log.warning("could not close the commit: %s", e2)
-        raise RuntimeError(f"写入没有全部完成，部分位号可能已经改动，可以用 Ctrl+Z 撤销（{e}）") from e
+        raise RuntimeError(tr("Not everything was written, and some references may already have changed. "
+                              "Ctrl+Z undoes this. ({error})", error=e)) from e
     end_commit(board, commit, message)
     _log_collateral_changes(board, before)
     return len(items)

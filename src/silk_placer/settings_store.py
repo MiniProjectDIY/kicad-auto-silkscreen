@@ -7,6 +7,8 @@ Layers (later wins):
 
 Files only contain values that differ from the layer below, so changing a
 plugin-wide default later still reaches projects that never overrode it.
+
+The interface language is the exception: it always belongs to the plugin.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .config import PROJECT_CONFIG_NAME, PlacerConfig, read_json
+from .i18n import DEFAULT
 
 PLUGIN_CONFIG_NAME = "config.json"
 SCOPES = ("plugin", "project")
@@ -62,7 +65,16 @@ class SettingsStore:
             return {}
         data = read_json(p)
         data.pop("_comment", None)
+        if scope == "project":
+            data.pop("language", None)
         return data
+
+    def language(self) -> str:
+        """Interface language. Never raises, so problems can still be reported."""
+        try:
+            return str(self.raw("plugin").get("language", DEFAULT))
+        except (OSError, ValueError):
+            return DEFAULT
 
     def _layers_up_to(self, scope: Optional[str]) -> List[dict]:
         """Raw layers from the bottom up to and including `scope` (None = none)."""
@@ -92,12 +104,24 @@ class SettingsStore:
         if path is None:
             raise ValueError("no project is open, can't save project settings")
         cfg.validate()
+        if scope == "project":
+            self._save_language(cfg.language)
         diff = diff_config(cfg, self.base_for(scope))
         # make sure the stored file still loads cleanly on top of its base
         PlacerConfig.from_layers(self._layers_up_to({"plugin": None, "project": "plugin"}[scope]) + [diff])
-        if diff:
+        self._write(path, diff)
+        return path, diff
+
+    def _save_language(self, code: str) -> None:
+        if code != self.language():
+            data = self.raw("plugin")
+            data.pop("language", None)
+            self._write(self.plugin_file, {**({} if code == DEFAULT else {"language": code}), **data})
+
+    @staticmethod
+    def _write(path: Path, data: Dict[str, Any]) -> None:
+        if data:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(diff, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         elif path.exists():
             path.unlink()
-        return path, diff

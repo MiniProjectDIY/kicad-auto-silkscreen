@@ -26,6 +26,7 @@ from typing import List, Optional
 from . import __version__, progress
 from .config import PlacerConfig, read_json
 from .engine import ORDERINGS, run
+from .i18n import N_, scope_name, set_language, tr
 from .model import BoardModel, Side
 from .settings_store import SettingsStore
 from .strategies import available_strategies
@@ -63,7 +64,8 @@ def _parser() -> argparse.ArgumentParser:
 PLUGIN_MODE = bool(os.environ.get("KICAD_API_SOCKET"))   # launched by KiCad
 
 
-def _setup_logging(args) -> None:
+def _setup(args) -> None:
+    """Logging and interface language, for every entry point."""
     handlers: List[logging.Handler] = []
     log_file = args.log
     # as a plugin, stdout isn't visible: keep a log next to the plugin instead
@@ -76,6 +78,7 @@ def _setup_logging(args) -> None:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(message)s", datefmt="%H:%M:%S",
                         handlers=handlers, force=True)
+    set_language(SettingsStore(PLUGIN_ROOT).language())
 
 
 def _notify(title: str, message: str, error: bool = False) -> None:
@@ -142,10 +145,11 @@ def _load_config(args, project_dir: Optional[Path] = None) -> PlacerConfig:
 
 
 @contextlib.contextmanager
-def progress_ui(title: str = "Silk Placer", message: str = "正在读取板子…"):
+def progress_ui(title: str = "Silk Placer", message: Optional[str] = None):
     """Progress window while the placer runs (plugin mode only). The window is
     closed when the block ends, or earlier with progress.finish()."""
     from . import progress
+    message = message or tr("Reading the board…")
     window = None
     if PLUGIN_MODE and not os.environ.get("SILK_PLACER_NO_DIALOG"):
         try:
@@ -168,7 +172,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # so unknown arguments are tolerated rather than fatal.
     argv = list(sys.argv[1:] if argv is None else argv)
     args, extra = _parser().parse_known_args(argv)
-    _setup_logging(args)
+    _setup(args)
     log.info("silk_placer %s  python %s  args=%s", __version__, sys.version.split()[0], argv)
     log.info("plugin dir: %s", PLUGIN_ROOT)
     if extra:
@@ -179,11 +183,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             return _main(args)
     except Cancelled:
         log.info("cancelled by the user; the board was not changed")
-        _notify("Silk Placer", "已取消，板子没有改动。")
+        _notify("Silk Placer", tr("Cancelled. The board was not changed."))
         return 0
     except Exception as e:
         log.exception("FAILED: %s", e)
-        _notify("Silk Placer", f"出错了：{e}\n\n详细信息见 {PLUGIN_ROOT / 'last_run.log'}", error=True)
+        _notify("Silk Placer", tr("Something went wrong: {error}\n\nDetails: {path}",
+                                 error=e, path=PLUGIN_ROOT / "last_run.log"), error=True)
         return 3
 
 
@@ -198,7 +203,7 @@ def _main(args) -> int:
         cfg = _load_config(args, _project_dir(board))
         from . import kicad_io as _kio; _kio.PROTECT_FOOTPRINTS = cfg.protect_footprints
         log.info("reading board ...")
-        progress.phase(0.02, 0.06, "读取板子…")
+        progress.phase(0.02, 0.06, tr("Reading the board…"))
         reader = KiCadReader(kicad, board, cfg)
         model = reader.read()
         log.info("read in %.1fs", time.perf_counter() - t0)
@@ -212,18 +217,16 @@ def _main(args) -> int:
         model.to_json(dump)
         log.info("snapshot written to %s", dump)
 
-    scope_text = "全板"
     if live and args.scope != "all":
         sel, kinds = selected_footprint_uids(board, model.parts)
         names = sorted(p.ref for p in model.parts if p.uid in sel)
         log.info("selection: %s -> %s", kinds or "nothing", ", ".join(names) or "no footprint")
         if sel:
             only = sel
-            scope_text = f"选中的 {len(sel)} 个元件"
         elif args.scope == "selection":
-            msg = "没有选中任何封装或位号。请选中封装、它的位号文字或焊盘后再运行。"
+            msg = N_("Nothing is selected. Select a footprint, its reference text or a pad, then run this again.")
             log.error(msg)
-            _notify("Silk Placer", msg)
+            _notify("Silk Placer", tr(msg))
             return 2
     log.info("scope: %s", "selection" if only else "whole board")
 
@@ -241,7 +244,7 @@ def _main(args) -> int:
 
     n = 0
     if live and not args.dry_run:
-        progress.phase(0.97, 1.0, "写入板子…")
+        progress.phase(0.97, 1.0, tr("Writing to the board…"))
         resize = cfg.ref_text_size if cfg.resize_on_place else None
         if resize:
             log.info("resizing placed references to %.2f x %.2f mm, stroke %.2f mm", *resize)
@@ -251,24 +254,27 @@ def _main(args) -> int:
     log.info("total %.1fs", time.perf_counter() - t0)
 
     progress.finish()                         # close the progress window before the result dialog
-    summary = (f"范围：{scope_text}\n摆放成功 {len(result.placed)} 个，失败 {len(result.failed)} 个，"
-               f"跳过 {len(result.skipped)} 个；共修改 {n} 个位号。")
+    summary = tr("Scope: {scope}\nPlaced: {placed}, failed: {failed}, skipped: {skipped}\nReferences changed: {n}",
+                 scope=scope_name(len(only or ())), placed=len(result.placed), failed=len(result.failed),
+                 skipped=len(result.skipped), n=n)
     summary += failure_summary(result.failed, cfg)
     if PLUGIN_MODE or args.dump:
         report = Path(args.dump).with_name(FAILURES_FILE) if args.dump else PLUGIN_ROOT / FAILURES_FILE
-        write_failure_report(report, model, result.placements, scope_text)
+        write_failure_report(report, model, result.placements, len(only or ()))
         if result.failed:
-            summary += "\n\n菜单 → 放不下的位号… 可逐个查看并在板上选中挡住它们的器件。"
+            summary += "\n\n" + tr("Menu → Unplaced references… goes through them one by one and selects "
+                                    "what blocks them on the board.")
     from .kicad_io import write_warning
-    _notify("Silk Placer", summary + write_warning() + f"\n\n日志：{PLUGIN_ROOT / 'last_run.log'}")
+    _notify("Silk Placer", summary + write_warning() + "\n\n"
+            + tr("Log: {path}", path=PLUGIN_ROOT / "last_run.log"))
     return 1 if result.violations else 0
 
 
 FAILURES_FILE = "last_failures.json"
 
 
-def write_failure_report(path: Path, model, placements, scope_text: str) -> None:
-    """Unplaced refs and who blocks them, for the 放不下的位号 dialog."""
+def write_failure_report(path: Path, model, placements, selected: int) -> None:
+    """Unplaced refs and who blocks them, for the "Unplaced references" dialog."""
     import datetime
     uids = {p.ref: p.uid for p in model.parts}
     items = []
@@ -279,7 +285,7 @@ def write_failure_report(path: Path, model, placements, scope_text: str) -> None
             "ref": pl.ref, "uid": pl.uid, "action": pl.action, "note": pl.note,
             "blockers": [dict(b, uid=uids.get(b["owner"])) for b in pl.blockers],
         })
-    data = {"board": model.name, "scope": scope_text,
+    data = {"board": model.name, "selected": selected,
             "time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), "items": items}
     try:
         path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -289,7 +295,7 @@ def write_failure_report(path: Path, model, placements, scope_text: str) -> None
 
 
 def failures_main(argv: Optional[List[str]] = None) -> int:
-    """放不下的位号: list last run's unplaced refs; picking one selects it and its
+    """Unplaced references: list last run's unplaced refs; picking one selects it and its
     blockers in KiCad."""
     ap = argparse.ArgumentParser(prog="silk_placer failures")
     ap.add_argument("--report", help="failure report (default: last run's)")
@@ -300,15 +306,15 @@ def failures_main(argv: Optional[List[str]] = None) -> int:
     args, _ = ap.parse_known_args(list(sys.argv[1:] if argv is None else argv))
     if not args.log and PLUGIN_MODE:
         args.log = str(PLUGIN_ROOT / "last_failures.log")
-    _setup_logging(args)
+    _setup(args)
     path = Path(args.report) if args.report else PLUGIN_ROOT / FAILURES_FILE
     try:
         if not path.exists():
-            _notify("Silk Placer", "还没有摆放记录。先运行一次「自动摆放位号」。")
+            _notify("Silk Placer", tr("Nothing has been placed yet. Run “Auto-place references” first."))
             return 0
         data = json.loads(path.read_text(encoding="utf-8"))
         if not data.get("items"):
-            _notify("Silk Placer", "上次摆放没有放不下的位号。")
+            _notify("Silk Placer", tr("The last run found a position for every reference."))
             return 0
         from .gui import run_failures_dialog
         from .kicad_io import FootprintSelector, connect
@@ -317,7 +323,7 @@ def failures_main(argv: Optional[List[str]] = None) -> int:
         return run_failures_dialog(data, selector)
     except Exception as e:
         log.exception("FAILED: %s", e)
-        _notify("Silk Placer", f"打开放不下的位号列表出错：{e}", error=True)
+        _notify("Silk Placer", tr("Could not open the list of unplaced references: {error}", error=e), error=True)
         return 3
 
 
@@ -339,12 +345,13 @@ def failure_summary(failed, cfg) -> str:
         return ", ".join(refs[:15]) + (" …" if len(refs) > 15 else "")
     out = []
     if misleading:
-        out.append(f"\n⚠ 需要手动调整（{len(misleading)}）：{names(misleading)}\n"
-                   "  找不到位置，原位置离别的器件更近、会被误读，已保持不动")
+        out.append("\n" + tr("⚠ Adjust by hand ({n}): {refs}\n  No position found, and the current one is closer "
+                             "to another part and gets misread. Not moved.",
+                             n=len(misleading), refs=names(misleading)))
     if kept:
-        out.append(f"\n保持原位置（{len(kept)}）：{names(kept)}")
+        out.append("\n" + tr("Position kept ({n}): {refs}", n=len(kept), refs=names(kept)))
     if hidden:
-        out.append(f"\n已隐藏（{len(hidden)}）：{names(hidden)}")
+        out.append("\n" + tr("Hidden ({n}): {refs}", n=len(hidden), refs=names(hidden)))
     return "".join(out)
 
 
@@ -362,7 +369,7 @@ def settings_main(argv: Optional[List[str]] = None) -> int:
     args, _ = ap.parse_known_args(argv)
     if not args.log and PLUGIN_MODE:
         args.log = str(PLUGIN_ROOT / "last_settings.log")
-    _setup_logging(args)
+    _setup(args)
     log.info("silk_placer %s settings  plugin dir: %s", __version__, PLUGIN_ROOT)
     try:
         project_dir, name = (Path(args.project_dir), Path(args.project_dir).name) if args.project_dir \
@@ -372,12 +379,12 @@ def settings_main(argv: Optional[List[str]] = None) -> int:
             from .gui import run_settings_dialog
         except ImportError as e:
             log.error("wxPython not available: %s", e)
-            _notify("Silk Placer", "找不到 wxPython，无法打开设置窗口。", error=True)
+            _notify("Silk Placer", tr("wxPython was not found, so the window can't open."), error=True)
             return 4
         return run_settings_dialog(SettingsStore(PLUGIN_ROOT, project_dir), name)
     except Exception as e:
         log.exception("FAILED: %s", e)
-        _notify("Silk Placer", f"设置窗口出错：{e}", error=True)
+        _notify("Silk Placer", tr("The settings window failed: {error}", error=e), error=True)
         return 3
 
 
@@ -419,17 +426,17 @@ def restore_main(argv: Optional[List[str]] = None) -> int:
     args, _ = ap.parse_known_args(argv)
     if not args.log and PLUGIN_MODE:
         args.log = str(PLUGIN_ROOT / "last_restore.log")
-    _setup_logging(args)
+    _setup(args)
     log.info("silk_placer %s restore  args=%s", __version__, argv)
     try:
         return _restore(args)
     except progress.Cancelled:
         log.info("cancelled by the user")
-        _notify("Silk Placer", "已取消，板子没有改动。")
+        _notify("Silk Placer", tr("Cancelled. The board was not changed."))
         return 0
     except Exception as e:
         log.exception("FAILED: %s", e)
-        _notify("Silk Placer", f"还原位号出错：{e}", error=True)
+        _notify("Silk Placer", tr("Could not restore the references: {error}", error=e), error=True)
         return 3
 
 
@@ -449,14 +456,14 @@ def _restore(args) -> int:
         if sel:
             scope = sel
         elif args.scope == "selection":
-            _notify("Silk Placer", "没有选中任何封装或位号。")
+            _notify("Silk Placer", tr("No footprint or reference is selected."))
             return 2
     items, fps = find_references_to_restore(board, scope)
     log.info("scope: %s; found %d references to restore: %s",
              f"selection ({len(scope)})" if scope else "whole board", len(items),
-             ", ".join(f"{it.ref}[{it.problem}]" for it in items[:40]))
+             ", ".join(f"{it.ref}[{it.layer or 'hidden'}]" for it in items[:40]))
     if not items:
-        _notify("Silk Placer", "没有需要还原的位号：范围内的位号都在丝印层上且可见。")
+        _notify("Silk Placer", tr("Nothing to restore: every reference in scope is visible and on the silkscreen."))
         return 0
 
     if args.no_dialog:
@@ -467,9 +474,9 @@ def _restore(args) -> int:
             from .gui import run_restore_dialog
         except ImportError as e:
             log.error("wxPython not available: %s", e)
-            _notify("Silk Placer", "找不到 wxPython，无法打开窗口。", error=True)
+            _notify("Silk Placer", tr("wxPython was not found, so the window can't open."), error=True)
             return 4
-        res = run_restore_dialog(items, scope_text="选中的元件" if scope else "全板")
+        res = run_restore_dialog(items, scope_text=scope_name(len(scope or ())))
         if res is None:
             log.info("cancelled")
             return 0
@@ -494,20 +501,21 @@ def _restore(args) -> int:
                 restore_reference(reader.footprints[uid], by_uid[uid].side)
         pcfg = copy.deepcopy(cfg)
         pcfg.sides = ["top", "bottom"]
-        with progress_ui("Silk Placer", "正在摆放还原的位号…"):
+        with progress_ui("Silk Placer", tr("Placing the restored references…")):
             result = run(model, pcfg, uids)
         log.info(result.report())
         n = apply_placements(board, reader.footprints, {p.ref: p for p in model.parts},
                              result.placements, pcfg, message="Restore and place reference designators",
                              also_changed=uids)
-        placed_info = f"\n其中自动摆放成功 {len(result.placed)} 个。"
+        placed_info = "\n" + tr("Placed automatically: {n}", n=len(result.placed))
         if result.failed:
-            placed_info += "\n没找到位置（已还原、位置未动）：" + ", ".join(p.ref for p in result.failed[:15]) + \
-                           (" …" if len(result.failed) > 15 else "")
+            refs = ", ".join(p.ref for p in result.failed[:15]) + (" …" if len(result.failed) > 15 else "")
+            placed_info += "\n" + tr("No position found (restored, not moved): {refs}", refs=refs)
     else:
         n = restore_references(board, fps, chosen)
     log.info("restored %d references in %.1fs (one undo step)", n, time.perf_counter() - t0)
-    _notify("Silk Placer", f"已还原 {len(chosen)} 个位号到丝印层并设为可见。{placed_info}{write_warning()}\n可以用 Ctrl+Z 一次撤销。")
+    _notify("Silk Placer", tr("Restored to the silkscreen and made visible: {n}", n=len(chosen))
+            + placed_info + write_warning() + "\n" + tr("Ctrl+Z undoes all of it in one step."))
     return 0
 
 
@@ -524,14 +532,14 @@ def menu_main_entry(argv: Optional[List[str]] = None) -> int:
     args, _ = ap.parse_known_args(list(sys.argv[1:] if argv is None else argv))
     if not args.log and PLUGIN_MODE:
         args.log = str(PLUGIN_ROOT / "last_menu.log")
-    _setup_logging(args)
+    _setup(args)
     log.info("silk_placer %s menu", __version__)
     try:
         from .kicad_io import connect
         from .menu import menu_main
     except ImportError as e:
         log.exception("menu unavailable: %s", e)
-        _notify("Silk Placer", f"无法打开菜单：{e}", error=True)
+        _notify("Silk Placer", tr("Could not open the menu: {error}", error=e), error=True)
         return 4
     extra = []
     if args.socket:
@@ -548,5 +556,5 @@ def menu_main_entry(argv: Optional[List[str]] = None) -> int:
         return menu_main(runners, PLUGIN_ROOT, lambda: connect(args.socket, args.token))
     except Exception as e:
         log.exception("FAILED: %s", e)
-        _notify("Silk Placer", f"菜单出错：{e}", error=True)
+        _notify("Silk Placer", tr("The menu failed: {error}", error=e), error=True)
         return 3

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 kipy = pytest.importorskip("kipy")
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from kipy.board_types import BoardRectangle, BoardSegment, FootprintInstance, Pad, Via  # noqa: E402
 from kipy.geometry import Box2, Vector2  # noqa: E402
@@ -245,7 +245,7 @@ def test_empty_selection_is_reported(monkeypatch, tmp_path):
     board = SelBoard([make_chip("R1", 5, 5)], shapes=board_with_edges([]).shapes)
     _plugin_env(monkeypatch, tmp_path, board)
     assert cli.main(["--selection"]) == 2
-    assert "没有选中" in (tmp_path / "last_run.log").read_text("utf-8")
+    assert "Nothing is selected" in (tmp_path / "last_run.log").read_text("utf-8")
 
 
 def test_project_config_overrides_plugin_config(monkeypatch, tmp_path):
@@ -329,7 +329,7 @@ def test_menu_dispatches_choice(monkeypatch, tmp_path):
         return "place"
     monkeypatch.setattr(menu, "choose", fake_choose)
     assert cli.menu_main_entry([]) == 0
-    assert "已选中 1 个元件" in seen["header"]
+    assert "Selected: 1" in seen["header"]
     log = (tmp_path / "last_run.log").read_text("utf-8")
     assert "updated 1 references" in log                        # only the selected one
 

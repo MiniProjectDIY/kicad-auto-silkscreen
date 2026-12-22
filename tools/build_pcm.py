@@ -1,12 +1,12 @@
 """Build a KiCad Plugin and Content Manager (PCM) package.
 
-    python tools/build_pcm.py            # -> dist/silk-placer-pcm-<version>.zip
+    python tools/build_pcm.py            # -> release/silk-placer-pcm-<version>.zip
 
 Archive layout expected by PCM "Install from File...":
     metadata.json          package metadata (PCM schema v1)
     plugins/               copied to <KiCad>/<ver>/3rdparty/plugins/<identifier>/
         plugin.json        IPC plugin manifest
-        main.py, requirements.txt, icons, silk_placer/ ...
+        everything in src/, plus the READMEs
     resources/icon.png     64x64 icon shown in the PCM
 
 If `jsonschema` is installed (it comes with kicad-python) and the KiCad schemas
@@ -21,7 +21,9 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src"              # exactly what KiCad gets as the plugin folder
+RELEASE = ROOT / "release"
+sys.path.insert(0, str(SRC))
 
 from silk_placer import __version__  # noqa: E402
 
@@ -56,11 +58,13 @@ METADATA = {
 
 PLUGIN_FILES = [
     "plugin.json", "menu.py", "place.py", "restore.py", "settings.py", "main.py",
-    "requirements.txt", "config.example.json", "README.md",
+    "requirements.txt", "config.example.json",
     "icon-24.png", "icon-48.png", "icon-menu-24.png", "icon-menu-48.png",
     "icon-cfg-24.png", "icon-cfg-48.png",
     "icon-restore-24.png", "icon-restore-48.png",
 ]
+
+DOCS = ["README.md", "README.zh-CN.md"]
 
 
 def validate(metadata: dict) -> None:
@@ -71,7 +75,7 @@ def validate(metadata: dict) -> None:
         return
     schemas = ROOT / "tools" / "schemas"
     checks = [("pcm.v1.schema.json", metadata),
-              ("api.v1.schema.json", json.loads((ROOT / "plugin.json").read_text("utf-8")))]
+              ("api.v1.schema.json", json.loads((SRC / "plugin.json").read_text("utf-8")))]
     for name, doc in checks:
         path = schemas / name
         if not path.exists():
@@ -83,17 +87,19 @@ def validate(metadata: dict) -> None:
 
 def build() -> Path:
     validate(METADATA)
-    dist = ROOT / "dist"
-    dist.mkdir(exist_ok=True)
-    out = dist / f"silk-placer-pcm-{__version__}.zip"
+    RELEASE.mkdir(exist_ok=True)
+    out = RELEASE / f"silk-placer-pcm-{__version__}.zip"
 
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("metadata.json", json.dumps(METADATA, indent=2, ensure_ascii=False))
         for name in PLUGIN_FILES:
+            z.write(SRC / name, f"plugins/{name}")
+        for name in DOCS:
             z.write(ROOT / name, f"plugins/{name}")
-        for f in sorted((ROOT / "silk_placer").rglob("*.py")):
-            z.write(f, "plugins/" + f.relative_to(ROOT).as_posix())
-        z.write(ROOT / "icon-64.png", "resources/icon.png")
+        for f in sorted((SRC / "silk_placer").rglob("*")):
+            if f.suffix in (".py", ".json"):
+                z.write(f, "plugins/" + f.relative_to(SRC).as_posix())
+        z.write(SRC / "icon-64.png", "resources/icon.png")
     return out
 
 

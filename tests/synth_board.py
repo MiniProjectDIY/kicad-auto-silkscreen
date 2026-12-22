@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import List
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from silk_placer.geometry import Rect, polyline_pieces  # noqa: E402
 from silk_placer.model import BoardModel, Obstacle, ObstacleKind, Part, Side  # noqa: E402

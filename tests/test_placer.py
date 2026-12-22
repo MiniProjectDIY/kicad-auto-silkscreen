@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from silk_placer import PlacerConfig, run  # noqa: E402
@@ -248,7 +248,7 @@ def test_new_overlaps_only_reports_new_ones():
     assert new_overlaps(m, PlacerConfig(), {"R1": m.part_by_ref("R1").text_rect}) == []
     grown = Rect.from_center(10, 8.6, 4.0, 2.6)                            # big text hits R1's pads
     msgs = new_overlaps(m, PlacerConfig(), {"R1": grown})
-    assert msgs and msgs[0].startswith("R1") and "焊盘" in msgs[0]
+    assert msgs and msgs[0].startswith("R1") and "pad" in msgs[0]
 
 
 def make_copy(m):
@@ -422,13 +422,14 @@ def test_unplaced_ref_reports_who_blocks_it(tmp_path):
     owners = [b["owner"] for b in tp4.blockers]
     assert {"R74", "C38", "TP3"} <= set(owners[:5])               # the three neighbours
     assert all(b["n"] > 0 and b["kinds"] for b in tp4.blockers)
-    assert "主要阻挡" in tp4.note and "R74" in tp4.note
+    assert "mainly blocked by" in tp4.note and "R74" in tp4.note
 
     import json
     from silk_placer.cli import write_failure_report
     path = tmp_path / "last_failures.json"
-    write_failure_report(path, m, res.placements, "选中的 4 个元件")
+    write_failure_report(path, m, res.placements, 4)
     data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["selected"] == 4
     item = data["items"][0]
     assert item["ref"] == "TP4" and item["action"] == "keep_misleading"
     r74 = next(b for b in item["blockers"] if b["owner"] == "R74")
@@ -574,7 +575,7 @@ def test_failure_summary_groups_by_action():
          Placement("R9", "v", False, note="blocked"),
          Placement("C1", "w", False, note="blocked", action="hide")]
     txt = failure_summary(f, PlacerConfig())
-    assert "需要手动调整（1）：TP4" in txt and "保持原位置（1）：R9" in txt and "已隐藏（1）：C1" in txt
+    assert "Adjust by hand (1): TP4" in txt and "Position kept (1): R9" in txt and "Hidden (1): C1" in txt
     assert "Fab" not in txt
 
 
@@ -595,8 +596,8 @@ def test_progress_reports_increasing_fractions_and_can_cancel(monkeypatch):
     fracs = [f for f, _ in seen]
     assert fracs and fracs == sorted(fracs)                       # never goes backwards
     assert 0.0 <= fracs[0] and fracs[-1] <= 0.97
-    assert any("摆放位号" in t for _, t in seen)
-    placing = [f for f, t in seen if t.startswith("摆放位号")]
+    assert any("Placing references" in t for _, t in seen)
+    placing = [f for f, t in seen if t.startswith("Placing references")]
     assert len(placing) > 5                                       # per-part updates, not just start/end
 
     calls = []
