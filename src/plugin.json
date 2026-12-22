@@ -22,8 +22,8 @@
         "icon-menu-48.png"
       ],
       "icons-dark": [
-        "icon-menu-24.png",
-        "icon-menu-48.png"
+        "icon-menu-dark-24.png",
+        "icon-menu-dark-48.png"
       ]
     },
     {
@@ -40,14 +40,14 @@
         "icon-48.png"
       ],
       "icons-dark": [
-        "icon-24.png",
-        "icon-48.png"
+        "icon-dark-24.png",
+        "icon-dark-48.png"
       ]
     },
     {
       "identifier": "auto-silkscreen.restore",
-      "name": "Restore references",
-      "description": "Bring hidden or moved reference designators back to the silkscreen (selection, else whole board)",
+      "name": "Show hidden references",
+      "description": "Make hidden references visible and bring back those on other layers (selection, else whole board). Does not undo placement",
       "show-button": false,
       "scopes": [
         "pcb"
@@ -58,8 +58,8 @@
         "icon-restore-48.png"
       ],
       "icons-dark": [
-        "icon-restore-24.png",
-        "icon-restore-48.png"
+        "icon-restore-dark-24.png",
+        "icon-restore-dark-48.png"
       ]
     },
     {
@@ -76,8 +76,8 @@
         "icon-cfg-48.png"
       ],
       "icons-dark": [
-        "icon-cfg-24.png",
-        "icon-cfg-48.png"
+        "icon-cfg-dark-24.png",
+        "icon-cfg-dark-48.png"
       ]
     }
   ]

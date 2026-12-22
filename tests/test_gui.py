@@ -187,6 +187,20 @@ def test_popup_menu_keyboard_choice(app, tmp_path):
     assert menu.choose("x", root) is None
 
 
+def test_menu_icon_follows_the_theme(app, monkeypatch):
+    from auto_silkscreen import menu
+    root = Path(__file__).resolve().parent.parent / "src"
+
+    def brightest(name, dark):
+        monkeypatch.setattr(wx.SystemSettings, "GetAppearance",
+                            staticmethod(lambda: type("Appearance", (), {"IsDark": lambda self: dark})()))
+        image = menu.menu_icon(root, name).GetBitmap(wx.Size(32, 32)).ConvertToImage()
+        return max(min(image.GetRed(x, y), image.GetGreen(x, y), image.GetBlue(x, y))
+                   for x in range(32) for y in range(32) if image.GetAlpha(x, y) > 200)
+    for name in [entry[2] for entry in menu.ITEMS if entry and entry[2]]:
+        assert brightest(name, dark=True) > 200 > brightest(name, dark=False)     # light text, dark text
+
+
 def test_menu_icons_have_a_sharp_version_for_high_dpi(app):
     from auto_silkscreen import menu
     root = Path(__file__).resolve().parent.parent / "src"
@@ -221,7 +235,7 @@ def test_restore_dialog_skips_net_ties_by_default(app):
     dlg = RestoreDialog(None, items)
     try:
         assert [it.ref for it in dlg.chosen()] == ["R2", "C1"]
-        assert dlg.count.GetLabel() == "References to restore: 2"
+        assert dlg.count.GetLabel() == "References to show: 2"
         dlg.skip_masked.SetValue(False); dlg._apply_skip()
         assert len(dlg.chosen()) == 3
         dlg._set_all(False)

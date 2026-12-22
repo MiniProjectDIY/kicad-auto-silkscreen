@@ -1,4 +1,4 @@
-"""Action: restore hidden / moved reference designators to the silkscreen.
+"""Action "Show hidden references": bring hidden / moved ones back to the silkscreen.
 
 KiCad 9/10 don't pass plugin.json `args` to Python actions, so every action
 has its own entry script instead.

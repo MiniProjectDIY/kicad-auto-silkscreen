@@ -17,10 +17,10 @@ from .i18n import N_, tr
 
 log = logging.getLogger("auto_silkscreen")
 
-# (id, label, icon: <name>-24.png and <name>-48.png)
+# (id, label, icon: <name>-24.png and <name>-48.png, with <name>-dark-*.png for dark menus)
 ITEMS = [
     ("place", N_("Auto-place references"), "icon"),
-    ("restore", N_("Restore references…"), "icon-restore"),
+    ("restore", N_("Show hidden references…"), "icon-restore"),
     ("failures", N_("Unplaced references…"), None),
     None,
     ("settings", N_("Settings…"), "icon-cfg"),
@@ -45,6 +45,8 @@ def selection_summary(board, parts=()) -> Tuple[int, str]:
 def menu_icon(plugin_root: Path, name: str):
     """16 px icon, with larger versions for screens scaled to 150% and 200%."""
     import wx
+    if wx.SystemSettings.GetAppearance().IsDark():
+        name += "-dark"
     return wx.BitmapBundle.FromBitmaps([
         wx.Bitmap(wx.Image(str(plugin_root / f"{name}-{file_size}.png")).Scale(px, px, wx.IMAGE_QUALITY_HIGH))
         for px, file_size in ((16, 24), (24, 24), (32, 48))])

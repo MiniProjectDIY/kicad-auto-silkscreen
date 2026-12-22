@@ -587,14 +587,14 @@ def ensure_app() -> wx.App:
 
 
 # ---------------------------------------------------------------------------
-# Restore references
+# Show hidden references
 # ---------------------------------------------------------------------------
 
 class RestoreDialog(wx.Dialog):
     """Pick which hidden / moved references to bring back to the silkscreen."""
 
     def __init__(self, parent, items, scope_text: Optional[str] = None):
-        super().__init__(parent, title=tr("Restore references"), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+        super().__init__(parent, title=tr("Show hidden references"), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
         self.items = list(items)
         pad = self.FromDIP(8)
         grey = wx.SystemSettings.GetColour(wx.SYS_COLOUR_GRAYTEXT)
@@ -629,13 +629,14 @@ class RestoreDialog(wx.Dialog):
         self.place.SetValue(True)
         hint = wx.StaticText(self, label="")
         hint.SetForegroundColour(grey)
-        hint.SetLabel(wrap_text(hint, tr("Restoring makes a reference visible and moves it back to the silkscreen of its "
-                                         "side (F.Silkscreen / B.Silkscreen). Without automatic placement it stays "
-                                         "at its current coordinates."), self.FromDIP(380)))
+        hint.SetLabel(wrap_text(hint, tr("Makes each reference visible and moves it back to the silkscreen of its side "
+                                         "(F.Silkscreen / B.Silkscreen). Without automatic placement it stays at its "
+                                         "current coordinates.\nThis does not undo automatic placement: use Ctrl+Z "
+                                         "for that."), self.FromDIP(380)))
 
         self.count = wx.StaticText(self, label="")
         cancel = wx.Button(self, wx.ID_CANCEL, tr("Cancel"))
-        self.ok = wx.Button(self, wx.ID_OK, tr("Restore"))
+        self.ok = wx.Button(self, wx.ID_OK, tr("Show"))
         self.ok.SetDefault()
         bar = wx.BoxSizer(wx.HORIZONTAL)
         bar.Add(self.count, 0, wx.ALIGN_CENTER_VERTICAL)
@@ -676,7 +677,7 @@ class RestoreDialog(wx.Dialog):
 
     def _update(self) -> None:
         n = len(self.chosen())
-        self.count.SetLabel(tr("References to restore: {n}", n=n))
+        self.count.SetLabel(tr("References to show: {n}", n=n))
         self.ok.Enable(n > 0)
         self.Layout()
 

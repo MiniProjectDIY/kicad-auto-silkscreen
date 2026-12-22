@@ -65,10 +65,8 @@ METADATA = {
 PLUGIN_FILES = [
     "plugin.json", "menu.py", "place.py", "restore.py", "settings.py", "main.py",
     "requirements.txt", "config.example.json",
-    "icon-24.png", "icon-48.png", "icon-menu-24.png", "icon-menu-48.png",
-    "icon-cfg-24.png", "icon-cfg-48.png",
-    "icon-restore-24.png", "icon-restore-48.png",
-]
+] + [f"{icon}{theme}-{size}.png" for icon in ("icon", "icon-menu", "icon-restore", "icon-cfg")
+     for theme in ("", "-dark") for size in (24, 48)]
 
 DOCS = ["README.md", "README.zh-CN.md", "LICENSE"]
 

@@ -545,7 +545,7 @@ def test_restore_and_place_is_one_undo_step(monkeypatch, tmp_path):
     board = SelBoard(fps, shapes=board_with_edges([]).shapes)
     _plugin_env(monkeypatch, tmp_path, board)
     assert cli.restore_main(["--no-dialog", "--include-masked"]) == 0
-    assert len(board.commits) == 1 and "Restore and place" in board.commits[0]
+    assert len(board.commits) == 1 and "Show and place" in board.commits[0]
     f = hid.reference_field
     assert f.visible and f.layer == L.BL_F_SilkS
     assert f.text.position.y != old                                # re-placed next to R2

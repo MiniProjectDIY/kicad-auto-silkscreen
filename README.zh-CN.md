@@ -36,7 +36,7 @@
 装好后工具栏上只有一个 **Auto Silkscreen** 按钮，点击后在鼠标处弹出菜单：
 
 - **自动摆放位号**
-- **还原位号丝印…**（见下文）
+- **找回隐藏的位号…**：找回被隐藏、或被移到其他层的位号（见下文）
 - **放不下的位号…**：逐个查看上次没找到位置的位号，并在板上选中挡住它们的器件
 - **设置…**（见下文「设置」）
 - **查看上次运行日志**
@@ -147,14 +147,15 @@ Solder Mask/Paste）。板子设置通过读取板文件文本获得（IPC API �
 文字尺寸按实际笔画（墨迹）计算，和 KiCad 丝印 DRC 一致；KiCad 的 GetTextExtents 返回的是排版框
 （含下降部和行高余量，0.8 mm 字测出来约 1.46 mm 高），只在取不到笔画时作为后备。
 
-## 还原位号丝印
+## 找回隐藏的位号
 
-把被隐藏、或者被移到其他层（Fab、User 层、另一面的丝印……）的位号一次性还原：
+把被隐藏、或者被移到其他层（Fab、User 层、另一面的丝印……）的位号一次性找回来。
+它不是用来撤销自动摆放的，要撤销请在 PCB 编辑器里按 Ctrl+Z。
 
 - 范围同样是「有选中就只处理选中的，否则全板」。窗口里逐个列出找到的位号和原因，可以逐个取消
 - 默认排除焊盘全部盖油的器件（如 net tie），它们的位号通常是故意隐藏的
-- 还原 = 设为可见，并移回所在面的丝印层（顶层 F.Silkscreen，底层 B.Silkscreen）
-- 默认勾选「还原后自动摆放这些位号」，还原和摆放是同一个撤销步骤
+- 找回 = 设为可见，并移回所在面的丝印层（顶层 F.Silkscreen，底层 B.Silkscreen）
+- 默认勾选「找回后自动摆放这些位号」，找回和摆放是同一个撤销步骤
 - KiCad 的封装位号字段是必需字段，不能真正删除；「删掉」一般就是被隐藏或移了层，这里都能找回
 
 命令行（在 `src/` 里运行）：`python restore.py --no-dialog [--include-masked] [--no-place] [--all|--selection]`
@@ -296,6 +297,7 @@ tools/
   build_pcm.py         打 PCM 安装包，并按 KiCad 官方 schema 校验 metadata.json 和 plugin.json
   release.py           检查、打包并创建 GitHub Release
   pcm_submit.py        生成提交到 KiCad 官方仓库的文件
+  make_icons.py        绘制图标（需要 Pillow）
   schemas/             KiCad 的 pcm.v1 / pcm.v2 / api.v1 schema
 release/               打好的安装包（不进 git）
 ```

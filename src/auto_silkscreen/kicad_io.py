@@ -725,7 +725,7 @@ def restore_reference(fp, side: Side) -> None:
 
 
 def restore_references(board, footprints: Dict[str, object], items: Sequence["RestoreItem"],
-                       message: str = "Restore reference designators") -> int:
+                       message: str = "Show hidden references") -> int:
     changed = []
     for it in items:
         fp = footprints.get(it.uid)

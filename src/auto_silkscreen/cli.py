@@ -452,7 +452,7 @@ def restore_main(argv: Optional[List[str]] = None) -> int:
         return 0
     except Exception as e:
         log.exception("FAILED: %s", e)
-        _notify("Auto Silkscreen", tr("Could not restore the references: {error}", error=e), error=True)
+        _notify("Auto Silkscreen", tr("Could not show the hidden references: {error}", error=e), error=True)
         return 3
 
 
@@ -479,7 +479,8 @@ def _restore(args) -> int:
              f"selection ({len(scope)})" if scope else "whole board", len(items),
              ", ".join(f"{it.ref}[{it.layer or 'hidden'}]" for it in items[:40]))
     if not items:
-        _notify("Auto Silkscreen", tr("Nothing to restore: every reference in scope is visible and on the silkscreen."))
+        _notify("Auto Silkscreen", tr("No hidden references: every reference in scope is visible and on the silkscreen.\n"
+                                      "To undo automatic placement, use Ctrl+Z."))
         return 0
 
     if args.no_dialog:
@@ -517,20 +518,20 @@ def _restore(args) -> int:
                 restore_reference(reader.footprints[uid], by_uid[uid].side)
         pcfg = copy.deepcopy(cfg)
         pcfg.sides = ["top", "bottom"]
-        with progress_ui("Auto Silkscreen", tr("Placing the restored references…")):
+        with progress_ui("Auto Silkscreen", tr("Placing these references…")):
             result = run(model, pcfg, uids)
         log.info(result.report())
         n = apply_placements(board, reader.footprints, {p.ref: p for p in model.parts},
-                             result.placements, pcfg, message="Restore and place reference designators",
+                             result.placements, pcfg, message="Show and place hidden references",
                              also_changed=uids)
         placed_info = "\n" + tr("Placed automatically: {n}", n=len(result.placed))
         if result.failed:
             refs = ", ".join(p.ref for p in result.failed[:15]) + (" …" if len(result.failed) > 15 else "")
-            placed_info += "\n" + tr("No position found (restored, not moved): {refs}", refs=refs)
+            placed_info += "\n" + tr("No position found (now visible, not moved): {refs}", refs=refs)
     else:
         n = restore_references(board, fps, chosen)
     log.info("restored %d references in %.1fs (one undo step)", n, time.perf_counter() - t0)
-    _notify("Auto Silkscreen", tr("Restored to the silkscreen and made visible: {n}", n=len(chosen))
+    _notify("Auto Silkscreen", tr("Made visible on the silkscreen: {n}", n=len(chosen))
             + placed_info + write_warning() + "\n" + tr("Ctrl+Z undoes all of it in one step."))
     return 0
 

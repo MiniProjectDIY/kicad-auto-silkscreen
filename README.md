@@ -39,7 +39,7 @@ in the Plugin and Content Manager.
 The toolbar then has a single **Auto Silkscreen** button. It opens a menu at the mouse pointer:
 
 - **Auto-place references**
-- **Restore references…** (see below)
+- **Show hidden references…**: brings back references that were hidden or moved to another layer (see below)
 - **Unplaced references…**: goes through the references that found no position in the last run, and selects what
   blocks them on the board
 - **Settings…** (see "Settings")
@@ -49,8 +49,8 @@ The toolbar then has a single **Auto Silkscreen** button. It opens a menu at the
 the whole board. The first line of the menu shows it, for example "Selected: 3 → only these are processed".
 
 > `plugin.json` has no dropdown menus: each action of an IPC plugin can only be one toolbar button, so the plugin
-> opens the menu itself. Placing, restoring and the settings are also registered as actions of their own, without
-> a button by default. To get separate buttons, turn them on in Preferences → Plugins.
+> opens the menu itself. Placing, showing hidden references and the settings are also registered as actions of
+> their own, without a button by default. To get separate buttons, turn them on in Preferences → Plugins.
 
 A small window shows the result (or the error) when a run ends. The plugin folder then contains:
 - `last_run.log`: how long each step took, what was selected, which settings were used and the placement report;
@@ -177,18 +177,17 @@ Text is measured by its actual strokes, like KiCad's silkscreen DRC does. KiCad'
 layout box (with descenders and line spacing, about 1.46 mm high for 0.8 mm text) and is only used if the strokes
 are not available.
 
-## Restoring references
+## Showing hidden references
 
 Brings back references that were hidden or moved to another layer (Fab, a user layer, the silkscreen of the other
-side …), all at once:
+side …), all at once. It does not undo automatic placement: use Ctrl+Z in the PCB editor for that.
 
 - As above, only the selected parts if there is a selection, otherwise the whole board. The window lists every
   reference found and why; each one can be unchecked.
 - Parts whose pads are all covered by solder mask (net ties, say) are left out by default, as their references are
   usually hidden on purpose.
-- Restoring means making the reference visible and moving it back to the silkscreen of its side (F.Silkscreen or
-  B.Silkscreen).
-- "Then place these references automatically" is on by default. Restoring and placing are one undo step.
+- Each reference is made visible and moved back to the silkscreen of its side (F.Silkscreen or B.Silkscreen).
+- "Then place these references automatically" is on by default. Both together are one undo step.
 - The reference field of a KiCad footprint is mandatory and can't really be deleted. A "deleted" one is usually
   hidden or on another layer, and can be recovered here.
 
@@ -336,6 +335,7 @@ tools/
   build_pcm.py         builds the PCM package and checks metadata.json and plugin.json against KiCad's schemas
   release.py           checks, builds and creates the GitHub release
   pcm_submit.py        prepares the files for KiCad's official repository
+  make_icons.py        draws the icons (needs Pillow)
   schemas/             KiCad's pcm.v1 / pcm.v2 / api.v1 schemas
 release/               built packages (not in git)
 ```

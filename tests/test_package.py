@@ -143,7 +143,8 @@ def test_unpacked_plugin_runs_on_its_own(package, tmp_path):
     board, out = ROOT / "tests" / "fixtures" / "tp3_tp4.json", tmp_path / "out.svg"
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "KICAD_API_SOCKET")}
     r = subprocess.run([sys.executable, "place.py", "--from-snapshot", str(board), "--preview", str(out)],
-                       cwd=tmp_path / "plugins", env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+                       cwd=tmp_path / "plugins", env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace")
     assert r.returncode == 0, r.stdout + r.stderr
     assert out.exists()
 
