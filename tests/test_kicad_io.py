@@ -661,7 +661,9 @@ def test_commits_name_the_document_for_multi_editor_sessions():
     assert end.message == "Place refs" and end.id.value == "abc"
 
 
-def test_failed_update_drops_the_commit():
+def test_failed_whole_footprint_update_is_closed_not_dropped():
+    """KiCad 10.0.9 crashes when a commit with many whole footprints is dropped,
+    so what it already took stays and the user is pointed to undo."""
     pytest.importorskip("kipy")
     from types import SimpleNamespace as NS
     from kipy.proto.common.types import base_types_pb2 as bt
@@ -680,16 +682,16 @@ def test_failed_update_drops_the_commit():
         raise RuntimeError("update failed")
 
     board = NS(_doc=bt.DocumentSpecifier(), _kicad=Client(), update_items=boom)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="Ctrl.Z.*update failed"):
         kicad_io._commit(board, [object()], "x")
-    assert sent == ["BeginCommit", "EndCommit:drop"]
+    assert sent == ["BeginCommit", "EndCommit"]
 
 
 
 def _resize_all(board, by_uid):
     items = list(by_uid.values())
     for fp in items:
-        fp.reference_field.text.attributes.size.x = 1_000_000
+        fp.reference_field.text.attributes.size = mm(1.0, 1.0)
     return kicad_io._commit(board, items, "test write")
 
 
@@ -761,22 +763,105 @@ def test_write_back_check_logs_changes_outside_the_reference_field(caplog, monke
     assert "footprint R1" not in text
 
 
-def test_protected_write_skips_footprints_that_would_change_and_reports_them(monkeypatch):
-    monkeypatch.setattr(kicad_io, "PROTECT_FOOTPRINTS", True)
-    fps = [make_chip("R1", 5, 5), make_chip("R2", 5, 9)]
-    board = board_with_edges(fps)
-    by_uid = {fp.id.value: fp for fp in fps}
-    original_update = board.update_items
+def _add_polygon(fp, points, closed=True):
+    """Silkscreen polygon, as KiCad sends it (points in mm)."""
+    from google.protobuf.any_pb2 import Any
+    from kipy.proto.board import board_types_pb2
+    shape = board_types_pb2.BoardGraphicShape()
+    shape.layer = L.BL_F_SilkS
+    outline = shape.shape.polygon.polygons.add().outline
+    for x, y in points:
+        node = outline.nodes.add()
+        node.point.x_nm, node.point.y_nm = int(x * 1e6), int(y * 1e6)
+    outline.closed = closed
+    proto = board_types_pb2.FootprintInstance()
+    proto.CopyFrom(fp.proto)
+    item = Any()
+    item.Pack(shape)
+    proto.definition.items.append(item)
+    return FootprintInstance(proto=proto)
 
-    def lossy_update(items):
-        original_update(items)
-        for fp in items:
-            if fp.reference_field.text.value == "R2":
-                fp.proto.description_field.text.text.text = "changed by the server"
-    board.update_items = lossy_update
+
+TRIANGLE = [(4, 4), (5, 4), (5, 5)]
+
+
+@pytest.mark.parametrize("points, closed, loses", [
+    (TRIANGLE, True, False),
+    (TRIANGLE + TRIANGLE[:1], True, True),                 # closing point repeated (U15, U16, U18)
+    (TRIANGLE + TRIANGLE[:1], False, False),               # an open line may end where it starts
+    (TRIANGLE + TRIANGLE[-1:], True, True),                # same point twice in a row
+])
+def test_polygons_kicad_would_simplify_are_recognised(points, closed, loses):
+    assert kicad_io._loses_points(_add_polygon(make_chip("R1", 5, 5), points, closed)) is loses
+
+
+def test_whole_footprint_write_leaves_out_footprints_that_would_change(monkeypatch):
+    """Fallback path: decided before sending, without a trial commit."""
+    monkeypatch.setattr(kicad_io, "PROTECT_FOOTPRINTS", True)
+    fps = [make_chip("R1", 5, 5), _add_polygon(make_chip("R2", 5, 9), TRIANGLE + TRIANGLE[:1])]
+    board = board_with_edges(fps)
+    n = _resize_all(board, {fp.id.value: fp for fp in fps})
+    assert n == 1 and [fp.reference_field.text.value for fp in board.updated] == ["R1"]
+    assert board.dropped == 0 and len(board.commits) == 1
+    assert kicad_io.WRITE_REPORT["lossy"] == ["R2"] and "R2" in kicad_io.write_warning()
+
+    monkeypatch.setattr(kicad_io, "PROTECT_FOOTPRINTS", False)     # switched off: written anyway
     board.updated.clear()
-    n = _resize_all(board, by_uid)
-    assert kicad_io.WRITE_REPORT["lossy"] == ["R2"]
-    assert board.dropped == 1 and len(board.commits) == 1       # trial dropped, one real commit
-    assert "R2" in kicad_io.write_warning()
-    assert n == 1
+    assert _resize_all(board, {fp.id.value: fp for fp in fps}) == 2 and len(board.updated) == 2
+
+
+class KiCadServer:
+    """Answers like KiCad 10: a field is only accepted with its footprint as container."""
+
+    def __init__(self, fps, refuse=()):
+        self.stored = {fp.id.value: FootprintInstance(proto=fp.proto) for fp in fps}
+        self.refuse, self.log = set(refuse), []
+
+    def send(self, cmd, resp_type):
+        from kipy.proto.common.commands.editor_commands_pb2 import ItemStatusCode
+        name, r = type(cmd).__name__, resp_type()
+        if name == "BeginCommit":
+            r.id.value = "c1"
+        elif name == "EndCommit":
+            name += ":drop" if cmd.action == 2 else ""
+        else:
+            fp = self.stored.get(cmd.header.container.value)
+            for item in cmd.items:
+                result = r.updated_items.add()
+                if fp is None or fp.reference_field.text.value in self.refuse:
+                    result.status.code = ItemStatusCode.ISC_INVALID_TYPE
+                    result.status.error_message = "Tried to create an item of type PCB_FIELD_T, which is unhandled"
+                else:
+                    item.Unpack(fp._proto.reference_field)
+                    result.status.code = ItemStatusCode.ISC_OK
+        self.log.append(name)
+        return r
+
+
+def _server_board(fps, refuse=()):
+    from types import SimpleNamespace as NS
+    from kipy.proto.common.types import base_types_pb2 as bt
+    server, whole = KiCadServer(fps, refuse), []
+    return NS(_doc=bt.DocumentSpecifier(), _kicad=server, whole=whole, update_items=whole.extend,
+              get_footprints=lambda: list(server.stored.values()))
+
+
+def test_only_the_reference_fields_are_written():
+    fps = [make_chip("R1", 5, 5), _add_polygon(make_chip("R2", 5, 9), TRIANGLE + TRIANGLE[:1])]
+    board = _server_board(fps)
+    before = kicad_io._snapshot(board.get_footprints())
+    assert _resize_all(board, {fp.id.value: fp for fp in fps}) == 2
+    assert board.whole == []                                        # no footprint was sent
+    assert board._kicad.log == ["BeginCommit", "UpdateItems", "UpdateItems", "EndCommit"]
+    assert all(fp.reference_field.text.attributes.size.x == 1_000_000 for fp in board.get_footprints())
+    assert kicad_io._collateral(board, before) == {}
+    assert kicad_io.WRITE_REPORT == {"lossy": [], "altered": []}
+
+
+def test_refused_field_falls_back_to_whole_footprints():
+    fps = [make_chip("R1", 5, 5), make_chip("R2", 5, 9)]
+    board = _server_board(fps, refuse=["R2"])
+    assert _resize_all(board, {fp.id.value: fp for fp in fps}) == 2
+    assert len(board.whole) == 2
+    assert board._kicad.log == ["BeginCommit", "UpdateItems", "UpdateItems", "EndCommit:drop",
+                                "BeginCommit", "EndCommit"]

@@ -807,15 +807,15 @@ def write_warning() -> str:
 
 
 def _commit(board, items: List[object], message: str) -> int:
-    """Write the footprints back as ONE undo step.
+    """Write the reference fields back as ONE undo step.
 
-    1. Preferably only the reference fields are sent, so the footprints
-       themselves are not touched (checked by reading them back).
-    2. Otherwise the whole footprint is sent, and KiCad rebuilds it from that
-       data: anything the data doesn't carry exactly (a polygon with repeated
-       points, say) changes and no longer matches the library. The result is
-       read back inside the commit; footprints that would change in more than
-       the reference field are dropped from the write (PROTECT_FOOTPRINTS)."""
+    1. Normally only the fields are sent, so nothing else in the footprints is
+       touched (checked by reading them back before the commit is pushed).
+    2. If KiCad doesn't take that, whole footprints are sent, and KiCad rebuilds
+       them from that data. Footprints that wouldn't survive this unchanged are
+       left out beforehand (PROTECT_FOOTPRINTS): KiCad swaps footprints only when
+       the commit is pushed, so reading back earlier shows the old ones, and
+       KiCad 10.0.9 crashes when a commit with many whole footprints is dropped."""
     WRITE_REPORT["lossy"], WRITE_REPORT["altered"] = [], []
     if not items:
         return 0
@@ -824,36 +824,59 @@ def _commit(board, items: List[object], message: str) -> int:
         _log_collateral_changes(board, before)
         return len(items)
 
+    if PROTECT_FOOTPRINTS:
+        skipped = [it for it in items if _loses_points(it)]
+        if skipped:
+            WRITE_REPORT["lossy"] = [it.reference_field.text.value for it in skipped]
+            log.warning("not written, KiCad would drop repeated polygon points: %s",
+                        ", ".join(WRITE_REPORT["lossy"]))
+            items = [it for it in items if not _loses_points(it)]
+            if not items:
+                return 0
+            before = _snapshot(items)
+
     commit = begin_commit(board)
     try:
         board.update_items(items)
-        damaged = _collateral(board, before)
-        if damaged and PROTECT_FOOTPRINTS:
-            end_commit(board, commit, drop=True)           # undo the whole trial write
-            for uid, (ref, diffs) in damaged.items():
-                log.warning("footprint %s not written: it would change in more than the reference "
-                            "field: %s", ref, "; ".join(diffs[:8]))
-            WRITE_REPORT["lossy"] = [ref for ref, _ in damaged.values()]
-            items = [it for it in items if getattr(getattr(it, "id", None), "value", None) not in damaged]
-            if not items:
-                return 0
-            commit = begin_commit(board)
-            board.update_items(items)
-            before = {u: d for u, d in before.items() if u not in damaged}
-        end_commit(board, commit, message)
-    except Exception:
+    except Exception as e:
+        # keep what KiCad already took: dropping it could crash KiCad, undo can't
         try:
-            end_commit(board, commit, drop=True)
-        except Exception as e:
-            log.warning("could not drop the commit: %s", e)
-        raise
+            end_commit(board, commit, message)
+        except Exception as e2:
+            log.warning("could not close the commit: %s", e2)
+        raise RuntimeError(f"写入没有全部完成，部分位号可能已经改动，可以用 Ctrl+Z 撤销（{e}）") from e
+    end_commit(board, commit, message)
     _log_collateral_changes(board, before)
     return len(items)
 
 
+def _loses_points(footprint) -> bool:
+    """True if KiCad would drop polygon points when rebuilding this footprint."""
+    items = getattr(getattr(footprint, "definition", None), "items", ())
+    return any(_has_repeated_points(it.proto) for it in items)
+
+
+def _has_repeated_points(msg) -> bool:
+    """A point equal to the next one (or, in a closed outline, the last equal to
+    the first) anywhere in `msg`. KiCad merges those when it reads a polygon."""
+    if msg.DESCRIPTOR.full_name == "kiapi.common.types.PolyLine":
+        pts = [(n.point.x_nm, n.point.y_nm) if n.HasField("point") else None for n in msg.nodes]
+        following = pts[1:] + (pts[:1] if msg.closed and len(pts) > 1 else [])
+        return any(a is not None and a == b for a, b in zip(pts, following))
+    for field, value in msg.ListFields():
+        if field.message_type is not None:
+            children = [value] if hasattr(value, "ListFields") else value
+            if any(_has_repeated_points(child) for child in children):
+                return True
+    return False
+
+
 def _try_field_only(board, items, message: str) -> bool:
     """Send just the reference fields. True if the board now has them as
-    intended; otherwise nothing is changed and False is returned."""
+    intended; otherwise nothing is changed and False is returned.
+
+    KiCad only accepts a field together with the footprint it belongs to (the
+    request's container), hence one request per footprint."""
     try:
         from kipy.board import UpdateItems, UpdateItemsResponse
         from kipy.proto.common.commands import editor_commands_pb2 as ec
@@ -870,14 +893,19 @@ def _try_field_only(board, items, message: str) -> bool:
         wanted[uid] = _ref_key(it.proto.reference_field)
     commit = None
     try:
-        command = UpdateItems()
-        command.header.document.CopyFrom(doc)
-        for it in items:
-            command.items.append(pack_any(it.reference_field.proto))
         commit = begin_commit(board)
-        resp = client.send(command, UpdateItemsResponse)
-        ok = len(resp.updated_items) == len(items) and all(
-            r.status.code == ec.ItemStatusCode.ISC_OK for r in resp.updated_items)
+        ok = True
+        for it in items:
+            command = UpdateItems()
+            command.header.document.CopyFrom(doc)
+            command.header.container.CopyFrom(it.id)
+            command.items.append(pack_any(it.reference_field.proto))
+            results = client.send(command, UpdateItemsResponse).updated_items
+            if [r.status.code for r in results] != [ec.ItemStatusCode.ISC_OK]:
+                log.info("reference field of %s refused: %s", it.reference_field.text.value,
+                         "; ".join(r.status.error_message for r in results) or "no answer")
+                ok = False
+                break
         if ok:
             now = {fp.id.value: _ref_key(fp.proto.reference_field) for fp in board.get_footprints()
                    if fp.id.value in wanted}

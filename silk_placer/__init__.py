@@ -1,6 +1,6 @@
 """Automatic silkscreen reference-designator placement for KiCad (IPC API)."""
 
-__version__ = "0.16.1"
+__version__ = "0.16.2"
 
 from .config import PlacerConfig  # noqa: F401
 from .engine import run  # noqa: F401
