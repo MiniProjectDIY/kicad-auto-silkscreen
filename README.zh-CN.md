@@ -318,30 +318,33 @@ release/               打好的安装包（不进 git）
 导出的真实板子快照离线反复跑，用 `--preview` 看结果，`engine.validate()` 会独立
 复检所有重叠，适合做回归测试。
 
+插件目前只自带一个算法 `rule`（`strategies/rule_based.py`）。下面是自己写新算法的骨架。
+要继承 `RuleBasedStrategy`，因为成排摆放、复查等后续步骤还会用到它的其他方法（`place_one`、`squeeze_in`、`total_cost`、`generator`）：
+
 ```python
 # src/auto_silkscreen/strategies/my_strategy.py
-from .base import PlacementStrategy, register
-from .rule_based import RingCandidateGenerator
+from .base import register
+from .rule_based import RuleBasedStrategy
 
-@register("anneal")
-class AnnealStrategy(PlacementStrategy):
+@register("my_strategy")
+class MyStrategy(RuleBasedStrategy):
     def place(self, ctx, parts):
-        gen = RingCandidateGenerator(self.cfg)      # 复用候选生成
+        gen = self.generator                        # 复用候选生成
         ...                                         # ctx.checker.check(rect, side) 做碰撞
         ...                                         # ctx.commit / ctx.uncommit 支持拆了重摆
         return placements
 ```
 
 然后在 `strategies/__init__.py` 里 `from . import my_strategy`，配置里写
-`"strategy": "anneal"` 即可。新算法的参数放在 `strategy_options` 里，想在设置窗口里露出来，
+`"strategy": "my_strategy"` 即可。新算法的参数放在 `strategy_options` 里，想在设置窗口里露出来，
 就在 `gui.FIELDS` 里加一行，例如
-`FieldSpec("strategy_options.iterations", "Iterations", "float", ADVANCED, "Annealing")`，并补上翻译。处理顺序在 `engine.ORDERINGS` 里加函数，
+`FieldSpec("strategy_options.iterations", "Iterations", "float", ADVANCED, "My strategy")`，并补上翻译。处理顺序在 `engine.ORDERINGS` 里加函数，
 障碍物类型在 `model.ObstacleKind` 里加枚举并在 `clearance` 给默认值。
 
 ## 已知限制 / 后续方向
 
 - 很长的一排中间有障碍时会分成几段，各段可能在不同的侧。
-- 贪心为主：只有上面说的几种情况才会拆了重摆，结果依赖处理顺序。下一步可做：全局优化（模拟退火等）。
+- 贪心为主：只有上面说的几种情况才会拆了重摆，结果依赖处理顺序。以后可以考虑全局优化，比如模拟退火，目前尚未实现。
 - 碰撞用轴对齐矩形：非 90° 旋转的元件会偏保守；可换成多边形（shapely）。
 - 文字落在板内开槽**内部**不会被识别（只检查开槽边线）。
 - 规则区域（rule area）、尺寸标注、丝印层上的铺铜还没作为障碍物。

@@ -357,23 +357,27 @@ The algorithm is completely separate from KiCad: a strategy only sees the `Board
 offline as often as needed on real board snapshots from `--dump`, with `--preview` to look at the result, and
 `engine.validate()` independently checks for overlaps, which makes it suitable for regression tests.
 
+The only algorithm that comes with the plugin is `rule` (`strategies/rule_based.py`). The following is a skeleton
+for one of your own. It inherits from `RuleBasedStrategy` because later steps, such as rows and second looks, also
+use its other methods (`place_one`, `squeeze_in`, `total_cost`, `generator`):
+
 ```python
 # src/auto_silkscreen/strategies/my_strategy.py
-from .base import PlacementStrategy, register
-from .rule_based import RingCandidateGenerator
+from .base import register
+from .rule_based import RuleBasedStrategy
 
-@register("anneal")
-class AnnealStrategy(PlacementStrategy):
+@register("my_strategy")
+class MyStrategy(RuleBasedStrategy):
     def place(self, ctx, parts):
-        gen = RingCandidateGenerator(self.cfg)      # reuse the candidate positions
+        gen = self.generator                        # reuse the candidate positions
         ...                                         # ctx.checker.check(rect, side) for collisions
         ...                                         # ctx.commit / ctx.uncommit to take up and place again
         return placements
 ```
 
-Then add `from . import my_strategy` to `strategies/__init__.py` and set `"strategy": "anneal"` in the settings
+Then add `from . import my_strategy` to `strategies/__init__.py` and set `"strategy": "my_strategy"` in the settings
 file. Options of the new algorithm go into `strategy_options`. To show one in the settings window, add a line to
-`gui.FIELDS`, such as `FieldSpec("strategy_options.iterations", "Iterations", "float", ADVANCED, "Annealing")`,
+`gui.FIELDS`, such as `FieldSpec("strategy_options.iterations", "Iterations", "float", ADVANCED, "My strategy")`,
 and its translation. Processing orders are functions in `engine.ORDERINGS`; obstacle kinds are added to
 `model.ObstacleKind`, with a default in `clearance`.
 
@@ -381,7 +385,8 @@ and its translation. Processing orders are functions in `engine.ORDERINGS`; obst
 
 - Long rows with obstacles in between are split into several strips, which may end up on different sides.
 - Mostly greedy: references are only taken up and placed again for the cases described above, so the result
-  depends on the processing order. A next step could be global optimisation (simulated annealing, say).
+  depends on the processing order. Global optimisation, such as simulated annealing, could be a next
+  step; it is not implemented yet.
 - Collisions use axis-aligned rectangles, which is conservative for parts at angles other than 90°. Polygons
   (shapely) could replace them.
 - Text **inside** a slot in the board isn't detected (only the edge of the slot is checked).
