@@ -1,0 +1,108 @@
+"""Toolbar menu: one button that pops up a menu at the mouse position.
+
+KiCad's plugin.json has no menus or dropdowns for IPC plugins (only one
+toolbar button per action), so the menu is drawn by the plugin itself: a tiny
+frameless window at the cursor that opens a native popup menu, then runs the
+chosen action in this same process.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+from typing import Callable, List, Optional, Tuple
+
+log = logging.getLogger("silk_placer")
+
+# (id, label, icon file, runner key)
+ITEMS = [
+    ("place", "自动摆放位号", "icon-24.png"),
+    ("restore", "还原位号丝印…", "icon-restore-24.png"),
+    ("failures", "放不下的位号…", None),
+    None,
+    ("settings", "设置…", "icon-cfg-24.png"),
+    ("log", "查看上次运行日志", None),
+]
+
+
+def selection_summary(board, parts=()) -> Tuple[int, str]:
+    """(count, text) describing what the next action will work on."""
+    from .kicad_io import selected_footprint_uids
+    try:
+        uids, kinds = selected_footprint_uids(board, parts)
+    except Exception as e:
+        log.warning("could not read selection: %s", e)
+        return 0, "处理范围：全板"
+    n = len(uids) or sum(kinds.values())
+    if n:
+        return n, f"已选中 {n} 个元件 → 只处理选中的"
+    return 0, "未选中任何元件 → 处理全板"
+
+
+def choose(header: str, plugin_root: Path) -> Optional[str]:
+    """Show the popup menu at the mouse; return the chosen item id or None."""
+    import wx
+    app = wx.GetApp() or wx.App(False)
+    pos = wx.GetMousePosition()
+    frame = wx.Frame(None, pos=pos, size=wx.Size(1, 1),
+                     style=wx.FRAME_NO_TASKBAR | wx.STAY_ON_TOP | wx.BORDER_NONE
+                     | wx.FRAME_TOOL_WINDOW)
+    frame.Show()
+    frame.Raise()
+    frame.SetFocus()
+
+    menu = wx.Menu()
+    head = menu.Append(wx.ID_ANY, header)
+    head.Enable(False)
+    menu.AppendSeparator()
+    ids = {}
+    size = frame.FromDIP(16)
+    for entry in ITEMS:
+        if entry is None:
+            menu.AppendSeparator()
+            continue
+        key, label, icon = entry
+        item = wx.MenuItem(menu, wx.ID_ANY, label)
+        if icon and (plugin_root / icon).exists():
+            img = wx.Image(str(plugin_root / icon))
+            item.SetBitmap(wx.Bitmap(img.Scale(size, size, wx.IMAGE_QUALITY_HIGH)))
+        menu.Append(item)
+        ids[item.GetId()] = key
+        if key == "log" and not (plugin_root / "last_run.log").exists():
+            item.Enable(False)
+        if key == "failures" and not (plugin_root / "last_failures.json").exists():
+            item.Enable(False)
+
+    chosen: List[str] = []
+    frame.Bind(wx.EVT_MENU, lambda e: chosen.append(ids.get(e.GetId(), "")))
+    frame.PopupMenu(menu, wx.Point(0, 0))
+    menu.Destroy()
+    frame.Destroy()
+    del app
+    return chosen[0] if chosen else None
+
+
+def open_file(path: Path) -> None:
+    import wx
+    if not wx.LaunchDefaultApplication(str(path)):
+        if hasattr(os, "startfile"):
+            os.startfile(str(path))  # type: ignore[attr-defined]
+
+
+def menu_main(runners: dict, plugin_root: Path, connect: Callable) -> int:
+    """`runners` maps item ids to zero-arg callables returning an exit code."""
+    header = "处理范围：全板"
+    try:
+        board = connect().get_board()
+        _, header = selection_summary(board)
+    except Exception as e:
+        log.warning("KiCad not reachable for the menu header: %s", e)
+    key = choose(header, plugin_root)
+    log.info("menu choice: %s", key or "(none)")
+    if not key:
+        return 0
+    if key == "log":
+        open_file(plugin_root / "last_run.log")
+        return 0
+    return runners[key]()

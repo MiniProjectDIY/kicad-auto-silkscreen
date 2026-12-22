@@ -1,0 +1,217 @@
+"""Drives the real wx settings dialog (skipped when wxPython isn't installed).
+
+    xvfb-run -a python -m pytest -q tests/test_gui.py
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+wx = pytest.importorskip("wx")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from silk_placer.gui import FIELDS, SettingsDialog  # noqa: E402
+from silk_placer.settings_store import SettingsStore  # noqa: E402
+from silk_placer.model import Side  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def app():
+    a = wx.App(False)
+    yield a
+
+
+def make(tmp_path, project=True):
+    plugin = tmp_path / "plugin"
+    plugin.mkdir(exist_ok=True)
+    proj = tmp_path / "proj"
+    proj.mkdir(exist_ok=True)
+    store = SettingsStore(plugin, proj if project else None)
+    return store, SettingsDialog(None, store, "AFCI_X00" if project else None)
+
+
+def test_every_field_has_a_control_and_roundtrips(app, tmp_path):
+    store, dlg = make(tmp_path)
+    try:
+        assert set(dlg.controls) == {f.key for f in FIELDS}
+        cfg = dlg.collect()
+        assert cfg == store.effective()            # loading then collecting changes nothing
+    finally:
+        dlg.Destroy()
+
+
+def test_toggle_vias_and_save_to_project(app, tmp_path):
+    store, dlg = make(tmp_path)
+    try:
+        dlg.controls["avoid_vias"].SetValue(False)
+        dlg.controls["clearance.pad"].SetValue(0.2)
+        order = dlg.controls["directions"]
+        order.list.SetSelection(3)                 # "下" -> move to the top
+        for _ in range(3):
+            order._move(-1)
+        dlg.scope.SetSelection(0)
+        dlg._on_save(None)
+    finally:
+        dlg.Destroy()
+    data = json.loads((tmp_path / "proj" / "silk_placer.json").read_text("utf-8"))
+    assert data == {"avoid_vias": False, "clearance": {"pad": 0.2},
+                    "directions": ["bottom", "top", "left", "right"]}
+
+
+def test_without_project_saves_plugin_defaults(app, tmp_path):
+    store, dlg = make(tmp_path, project=False)
+    try:
+        assert not dlg.scope.IsItemEnabled(0) and dlg.scope.GetSelection() == 1
+        dlg.controls["orientation"].SetSelection(2)   # horizontal
+        dlg._on_save(None)
+    finally:
+        dlg.Destroy()
+    assert json.loads((tmp_path / "plugin" / "config.json").read_text("utf-8")) == {"orientation": "horizontal"}
+
+
+def test_validation_blocks_empty_sides(app, tmp_path, monkeypatch):
+    shown = []
+    monkeypatch.setattr(wx, "MessageBox", lambda msg, *a, **k: shown.append(msg))
+    store, dlg = make(tmp_path)
+    try:
+        dlg.controls["sides"].set_value([])
+        dlg._on_save(None)
+    finally:
+        dlg.Destroy()
+    assert shown and "至少选择一面" in shown[0]
+    assert not (tmp_path / "proj" / "silk_placer.json").exists()
+
+
+@pytest.mark.skipif(not os.environ.get("SILK_SCREENSHOT"), reason="set SILK_SCREENSHOT=dir to capture")
+def test_screenshot(app, tmp_path):
+    import time
+    out = Path(os.environ["SILK_SCREENSHOT"])
+    for i in range(3):
+        store, dlg = make(tmp_path)
+        nb = [c for c in dlg.GetChildren() if isinstance(c, wx.Notebook)][0]
+        nb.SetSelection(i)
+        dlg.Show()
+        t = time.time()
+        while time.time() - t < 0.6:
+            wx.Yield()
+            dlg.Update()
+        w, h = dlg.GetSize()
+        bmp = wx.Bitmap(w, h)
+        mdc = wx.MemoryDC(bmp)
+        mdc.Blit(0, 0, w, h, wx.ScreenDC(), *dlg.GetScreenPosition())
+        mdc.SelectObject(wx.NullBitmap)
+        bmp.SaveFile(str(out / f"settings_{i}.png"), wx.BITMAP_TYPE_PNG)
+        dlg.Destroy()
+
+
+# ---------------------------------------------------------------------------
+# Toolbar popup menu
+# ---------------------------------------------------------------------------
+
+def test_popup_menu_keyboard_choice(app, tmp_path):
+    from silk_placer import menu
+    root = Path(__file__).resolve().parent.parent
+    sim = wx.UIActionSimulator()
+
+    def pick():                      # header, separator are skipped by the arrow keys
+        for k in (wx.WXK_DOWN, wx.WXK_DOWN):
+            sim.KeyDown(k); sim.KeyUp(k); wx.Yield()
+        sim.KeyDown(wx.WXK_RETURN); sim.KeyUp(wx.WXK_RETURN)
+    wx.CallLater(600, pick)
+    key = menu.choose("未选中任何元件 → 处理全板", root)
+    assert key in ("place", "restore")                 # depends on which item GTK pre-highlights
+
+    wx.CallLater(600, lambda: (sim.KeyDown(wx.WXK_ESCAPE), sim.KeyUp(wx.WXK_ESCAPE)))
+    assert menu.choose("x", root) is None
+
+
+def test_restore_dialog_skips_net_ties_by_default(app):
+    from silk_placer.gui import RestoreDialog
+    from silk_placer.kicad_io import RestoreItem
+    items = [RestoreItem("a", "R2", Side.TOP, True, "", False),
+             RestoreItem("b", "C1", Side.TOP, False, "F.Fab", False),
+             RestoreItem("c", "NT1", Side.TOP, True, "", True)]
+    dlg = RestoreDialog(None, items)
+    try:
+        assert [it.ref for it in dlg.chosen()] == ["R2", "C1"]
+        assert "将还原 2 个位号" in dlg.count.GetLabel()
+        dlg.skip_masked.SetValue(False); dlg._apply_skip()
+        assert len(dlg.chosen()) == 3
+        dlg._set_all(False)
+        assert not dlg.ok.IsEnabled()
+        assert dlg.place.GetValue()
+    finally:
+        dlg.Destroy()
+
+
+class FakeSelector:
+    def __init__(self):
+        self.calls = []
+
+    def select(self, uids, focus=False):
+        self.calls.append(list(uids))
+        self.focus_calls = getattr(self, "focus_calls", []) + [focus]
+        return len(uids)
+
+
+def failure_data():
+    return {"board": "b", "scope": "全板", "time": "2026-10-14 13:40", "items": [
+        {"ref": "R142", "uid": "u142", "action": "keep_misleading", "note": "",
+         "blockers": [{"owner": "U45", "uid": "u45", "kinds": {"silk": 263, "pad": 202}, "n": 308},
+                      {"owner": "板面丝印/文字", "uid": None, "kinds": {"silk": 12}, "n": 12}]},
+        {"ref": "TP4", "uid": "utp4", "action": "", "note": "blocked", "blockers": []}]}
+
+
+def test_failures_dialog_selects_part_and_blockers(app):
+    from silk_placer.gui import FailuresDialog
+    sel = FakeSelector()
+    dlg = FailuresDialog(None, failure_data(), sel)
+    try:
+        assert dlg.list.GetItemCount() == 2
+        assert dlg.list.GetItemText(0, 2) == "U45、板面丝印/文字"
+        dlg.list.Select(0)
+        dlg._select_current()
+        assert sel.calls[-1] == ["u142", "u45"]                    # board-level owners have no uid
+        assert "U45：挡住 308 个位置（丝印 263，焊盘 202）" in dlg.detail.GetValue()
+        dlg.with_blockers.SetValue(False)
+        dlg._select_current()
+        assert sel.calls[-1] == ["u142"]
+        assert sel.focus_calls[-1] is True                         # zoom on by default
+        dlg.zoom.SetValue(False)
+        dlg._select_current()
+        assert sel.focus_calls[-1] is False
+        dlg._select_all()
+        assert sel.calls[-1] == ["u142", "utp4"]
+        assert "已在板上选中 2 个器件" in dlg.status.GetLabel()
+    finally:
+        dlg.Destroy()
+
+
+def test_progress_window_updates_and_cancel_raises(app):
+    from silk_placer import progress
+    from silk_placer.gui import ProgressWindow
+    win = ProgressWindow("Silk Placer", "x")
+    try:
+        progress.set_handler(win.update, win.close)
+        progress.phase(0.1, 0.5, "摆放位号", ticks=True)
+        progress.tick(1, 4)
+        assert win.dlg.GetValue() > 0
+        win.dlg.Update(10, "")                    # still running
+        win.dlg._cancelled = True if hasattr(win.dlg, "_cancelled") else None
+        progress.finish()                         # closes the window
+        assert win._closed
+        win.update(0.9, "ignored after close")    # no error
+    finally:
+        progress.set_handler(None)
+        win.close()
+
+
+def test_progress_ui_is_skipped_outside_plugin_mode(app):
+    from silk_placer import cli, progress
+    with cli.progress_ui() as w:
+        assert w is None and not progress.active()

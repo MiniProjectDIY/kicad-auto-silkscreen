@@ -1,0 +1,84 @@
+{
+  "$schema": "https://go.kicad.org/api/schemas/v1",
+  "identifier": "io.github.bi.silk-placer",
+  "name": "Silk Placer",
+  "description": "Automatically place silkscreen reference designators around courtyards",
+  "runtime": {
+    "type": "python",
+    "min_version": "3.9"
+  },
+  "actions": [
+    {
+      "identifier": "silk-placer.menu",
+      "name": "Silk Placer",
+      "description": "Silk Placer menu: auto-place references, settings",
+      "show-button": true,
+      "scopes": [
+        "pcb"
+      ],
+      "entrypoint": "menu.py",
+      "icons-light": [
+        "icon-menu-24.png",
+        "icon-menu-48.png"
+      ],
+      "icons-dark": [
+        "icon-menu-24.png",
+        "icon-menu-48.png"
+      ]
+    },
+    {
+      "identifier": "silk-placer.place",
+      "name": "Auto-place references",
+      "description": "Place reference designators: the selected footprints if any are selected, otherwise the whole board",
+      "show-button": false,
+      "scopes": [
+        "pcb"
+      ],
+      "entrypoint": "place.py",
+      "icons-light": [
+        "icon-24.png",
+        "icon-48.png"
+      ],
+      "icons-dark": [
+        "icon-24.png",
+        "icon-48.png"
+      ]
+    },
+    {
+      "identifier": "silk-placer.restore",
+      "name": "Restore references",
+      "description": "Bring hidden or moved reference designators back to the silkscreen (selection, else whole board)",
+      "show-button": false,
+      "scopes": [
+        "pcb"
+      ],
+      "entrypoint": "restore.py",
+      "icons-light": [
+        "icon-restore-24.png",
+        "icon-restore-48.png"
+      ],
+      "icons-dark": [
+        "icon-restore-24.png",
+        "icon-restore-48.png"
+      ]
+    },
+    {
+      "identifier": "silk-placer.settings",
+      "name": "Silk Placer settings",
+      "description": "Open the Silk Placer settings dialog",
+      "show-button": false,
+      "scopes": [
+        "pcb"
+      ],
+      "entrypoint": "settings.py",
+      "icons-light": [
+        "icon-cfg-24.png",
+        "icon-cfg-48.png"
+      ],
+      "icons-dark": [
+        "icon-cfg-24.png",
+        "icon-cfg-48.png"
+      ]
+    }
+  ]
+}

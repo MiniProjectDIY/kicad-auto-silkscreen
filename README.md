@@ -1,0 +1,258 @@
+# Silk Placer — KiCad 丝印位号自动摆放（v0.1 粗略版）
+
+基于 KiCad 官方 IPC API（`kicad-python` / `kipy`），按规则自动摆放丝印位号：
+优先放在 courtyard 上方，其次左、右、下；避开焊盘、过孔、其他元件 courtyard、
+已有丝印、其他位号和板框。所有改动作为**一次撤销步骤**提交，Ctrl+Z 可整体回退。
+
+> 状态：算法部分已在合成测试板上验证（含密集网格压力测试），KiCad 读写层
+> 已用真实 kipy 对象 + 模拟 board 测过数据模型和提交流程，**还没有在真实运行的
+> KiCad 上跑过**。第一次请先用 `--dry-run --preview` 看效果，并备份 PCB。
+
+## 环境要求
+
+- KiCad 9.0.1 及以上（推荐 10.x），在 **首选项 → 插件 → 启用 KiCad API 服务器**
+- Python 3.9+，`kicad-python >= 0.4`
+
+## 两种用法
+
+### A. 作为 KiCad 插件（工具栏按钮）
+
+**推荐：插件和内容管理器安装**
+
+1. KiCad 主窗口 → 插件和内容管理器 → 「从文件安装…」，选
+   `dist/silk-placer-pcm-<版本>.zip`（不是源码 zip；用 `python tools/build_pcm.py` 生成）。
+2. 重启 PCB 编辑器。KiCad 会在后台建虚拟环境并安装 `requirements.txt`，第一次可能要等一会儿。
+
+**或者手动安装**：把源码里的 `plugin.json`、`menu.py`、`place.py`、`settings.py`、
+`requirements.txt`、图标和 `silk_placer/` 放进插件目录下的一个子文件夹：
+- Windows：`文档\KiCad\<版本>\plugins\silk-placer\`
+- macOS：`~/Documents/KiCad/<版本>/plugins/silk-placer/`
+- Linux：`~/.local/share/KiCad/<版本>/plugins/silk-placer/`
+
+装好后工具栏上只有一个 **Silk Placer** 按钮，点击后在鼠标处弹出菜单：
+
+- **自动摆放位号**
+- **还原位号丝印…**（见下文）
+- **设置…**（见下文「设置」）
+- **查看上次运行日志**
+
+**处理范围自动判断**：选中了元件（选封装、它的位号文字或焊盘都行）就只处理选中的，
+什么都没选就处理全板。菜单第一行会显示这次的范围，例如「已选中 3 个元件 → 只处理选中的」。
+
+> KiCad 的 `plugin.json` 没有下拉菜单，IPC 插件每个动作只能是一个工具栏按钮，所以菜单是插件自己弹出的。
+> 三个功能也各自注册成了插件动作，默认不显示按钮；想要单独的按钮，可以在 首选项 → 插件 里勾选。
+
+运行结束（或出错）会弹一个小窗口显示结果。插件安装目录里会留下：
+- `last_run.log`：每一步的耗时、选中了什么、用了哪些设置、摆放报告；出错时有完整的错误回溯
+- `last_board.json`：本次读到的板子快照，可以用 `--from-snapshot` 离线复现问题
+
+> KiCad 9/10 不会把 `plugin.json` 里的 `args` 传给 Python 插件，所以每个动作各有一个入口脚本。
+
+### B. 命令行（推荐调试时用）
+
+KiCad 打开 PCB 并开启 API 服务器后：
+
+```bash
+pip install kicad-python
+cd kicad-silk-placer
+
+python -m silk_placer --dry-run --preview out.svg   # 只计算，出 SVG 预览，不改板
+python -m silk_placer                               # 有选中只处理选中的，否则全板
+python -m silk_placer --all                         # 忽略选中，处理全板
+python -m silk_placer --selection                   # 必须有选中，否则报错
+python -m silk_placer --dump board.json             # 导出板子快照，用于离线调算法
+```
+
+离线（不需要 KiCad）：
+
+```bash
+python -m silk_placer --from-snapshot board.json --preview out.svg
+python tests/synth_board.py demo.json               # 生成合成测试板
+python -m pytest -q tests                           # 设置窗口的测试需要 wxPython（Linux 下用 xvfb-run）
+```
+
+常用参数：`--config FILE`、`--ignore-vias`、`--side top|bottom|both`、`--orientation follow|auto|horizontal|keep`、
+`--order area_desc|area_asc|position|ref`、`--strategy NAME`、`-v`。
+
+## v0.1 摆放规则
+
+对每个元件（默认按 courtyard 面积从大到小，大件先占好位置）：
+
+1. 在 courtyard 外框周围生成候选位置（离 courtyard 0.5 mm 以内按 0.05 mm 细分，再往外按 `gap_step`）：
+   方向（上 → 左 → 右 → 下；竖放器件转 90° 变成 左 → 上 → 下 → 右）× 文字角度（跟随器件方向：只用与器件一致的方向；`follow_fallback` 打开时另一方向作为最后手段）
+   × 间距圈（0.15 mm 起，每 0.2 mm 一圈，最远 1.5 mm）× 沿边滑动（0, ±0.2, ±0.4 … 最多半边长）
+2. 每个候选按代价打分：`方向序号×1.0 + 额外间距×1.5/mm + 滑动×0.8/mm + 竖排0.6`
+3. 取代价最低、通过碰撞检查和**归属检查**的位置，写入索引作为后续元件的障碍物。归属检查（`legibility`，默认开）：
+   - 就近：位号到自己器件 courtyard 的间隙，不能比到其他有位号的器件（courtyard 去掉允许侵入的部分）大出 0.05 mm 以上（`assoc_tolerance`）
+   - 顺序：上下相邻、位号又在同一列的器件，位号的上下顺序必须和器件一致；左右相邻同理
+   宁可摆不上，也不摆到会让人误读的位置
+4. 第一轮摆完后，没摆上的元件再到远处找一轮（`far_search`，默认开，最远 3 mm，加上四个角、不限制滑动）。
+   这一轮在其他元件都摆好之后才做，所以不会抢走别人近处的位置
+5. 还没摆上的，放宽间距再试一轮（`relax_on_fail`，默认开：courtyard 允许侵入 0.35 mm，丝印/位号间距 0.08 mm；
+   焊盘、过孔、板框和归属规则不放宽）
+6. 仍找不到位置的按 `on_fail` 处理。选「保持原位置」时，如果原位置本身会造成误读（离别的器件更近，
+   比如上次运行留下的交叉位置），按 `on_fail_misleading` 处理：默认原地不动，但不算障碍物、不会挤走摆对了的邻居，
+   结果窗口里列为「需要手动调整」；也可以选隐藏。
+   `on_fail` 可选：`keep` 原地不动（默认）/ `hide` 隐藏
+
+障碍物与各自间距（`clearance`，mm）：
+
+| 类型 | 来源 | 默认间距 |
+|---|---|---|
+| pad | 有阻焊开窗的焊盘（按开窗所在的面；范围 = 焊盘 + 阻焊扩展）。盖油、没有开窗的焊盘当作走线，不避让；NPTH 孔两面都避让 | 0.15 |
+| via | 过孔（双面） | 0.10 |
+| courtyard | 元件 courtyard（含自身）；默认允许侵入 0.25 mm。焊盘全部盖油的封装（如 net tie）不避让 | -0.25 |
+| silk | 封装丝印线条、Value 等可见字段、板级丝印图形和文字（文字按实际笔画计算） | 0.15 |
+| ref | 已摆好或不移动的位号 | 0.15 |
+| mask | 板级阻焊开窗图形 | 0.15 |
+| edge | Edge.Cuts（按 1 mm 小段离散，异形板和内部开槽也能避开） | 0.30 |
+
+`courtyard` 的间距可以设成负数（如 `-0.2`），允许位号压进相邻元件 courtyard 的
+留边区；或在 `ignore_kinds` 里加 `"courtyard"` 完全忽略。
+
+不处理的位号：不可见的、不在丝印层的（例如已挪到 Fab 层）、未启用的那一面、
+`skip_locked=true` 时锁定的封装。这些位号保持原样，并作为障碍物参与避让。
+
+摆放失败、保持原位置的位号同样算障碍物：如果已经摆好的位号和它重叠，会被拆掉重摆
+（最多 6 轮）；轮数用完仍冲突的，也改为保持原位，保证不会留下新的重叠。结束后的复检也会把留在原位的位号算进去。
+
+阻焊扩展的来源，优先级从高到低：焊盘自己的设置 → 封装的设置 → 板子设置（Board Setup →
+Solder Mask/Paste）。板子设置通过读取板文件文本获得（IPC API 目前没有直接接口），读不到时按 0。
+设计里阻焊扩展为 0、由板厂自行外扩时，可以在设置里填「阻焊扩展至少按」。
+
+想让每次自动摆放都顺带统一字体：在设置窗口「字体」页勾选「自动摆放时统一为此字体」（单独的批量改字号功能已移除，用 KiCad 自带的“编辑文本和图形属性”即可）。
+
+文字尺寸按实际笔画（墨迹）计算，和 KiCad 丝印 DRC 一致；KiCad 的 GetTextExtents 返回的是排版框
+（含下降部和行高余量，0.8 mm 字测出来约 1.46 mm 高），只在取不到笔画时作为后备。
+
+## 还原位号丝印
+
+把被隐藏、或者被移到其他层（Fab、User 层、另一面的丝印……）的位号一次性还原：
+
+- 范围同样是「有选中就只处理选中的，否则全板」。窗口里逐个列出找到的位号和原因，可以逐个取消
+- 默认排除焊盘全部盖油的器件（如 net tie），它们的位号通常是故意隐藏的
+- 还原 = 设为可见，并移回所在面的丝印层（顶层 F.Silkscreen，底层 B.Silkscreen）
+- 默认勾选「还原后自动摆放这些位号」，还原和摆放是同一个撤销步骤
+- KiCad 的封装位号字段是必需字段，不能真正删除；「删掉」一般就是被隐藏或移了层，这里都能找回
+
+命令行：`python restore.py --no-dialog [--include-masked] [--no-place] [--all|--selection]`
+
+## 设置
+
+从菜单选 **设置…**，打开设置窗口：
+
+- **保存到**：「当前工程」只影响这块板，「所有工程」改的是插件默认值。
+  工程设置覆盖插件默认值；文件里只存与上一层不同的项，所以以后改插件默认值，
+  没单独设置过的工程也会跟着变。
+- **常规**页：避让过孔、处理哪一面、方向优先级（勾选 + 上移/下移排序）、文字方向、
+  放不下时怎么办、跳过隐藏位号/锁定封装、已合规的位号不移动
+- **间距**页：位号离 courtyard 的间距圈和滑动范围，到各类障碍物的最小间距
+- **字体**页：位号字高 / 字宽 / 线宽，以及「自动摆放时统一为此字体」
+- **高级**页：处理顺序、竖排角度、超大 courtyard 阈值、代价权重
+- **恢复默认**：恢复成上一层的值（工程 → 插件默认值，插件默认值 → 内置默认值）
+
+设置窗口用的是 KiCad 自带的 wxPython（KiCad 建插件环境时带 `--system-site-packages`，不需要另装）。
+
+### 设置文件（一般不用手动改）
+
+窗口保存的就是下面两个 JSON 文件，按顺序叠加，后面的覆盖前面的：
+
+1. 内置默认值
+2. 插件目录的 `config.json`：所有工程（PCM 更新插件时会保留它）
+3. 工程目录的 `silk_placer.json`（和 `.kicad_pro` 放一起）：只对这块板
+4. 命令行参数，如 `--ignore-vias`、`--orientation`
+
+命令行 `--config FILE` 会替代第 2、3 层。拼错的键会直接报错。窗口里没有的项
+（例如 `ignore_kinds`、`strategy`）手写进文件后，用窗口保存也会原样保留。
+
+| 键 | 说明 |
+|---|---|
+| `strategy` | 摆放算法，目前只有 `rule` |
+| `order` | 处理顺序：`area_desc` / `area_asc` / `position` / `ref` / `constrained`（空间最少的先放） |
+| `directions` | 方向优先级，可用 `top bottom left right top_left top_right bottom_left bottom_right` |
+| `gap`, `gap_step`, `max_gap` | 离 courtyard 的间距圈 |
+| `legibility`, `assoc_tolerance` | 防止位号归属混淆（默认开），就近判断容差（默认 0.05 mm） |
+| `relax_on_fail`, `relax_courtyard`, `relax_silk` | 放不下时放宽间距再试一轮（默认开），放宽后的 courtyard / 丝印间距 |
+| `on_fail_misleading` | 放不下且原位置会造成误读时：`keep`（默认，原地不动、不挤走别人、提示手动调整）/ `hide` |
+| `fine_step`, `fine_range` | 离 courtyard 多近以内用细步长（默认 0.05 mm 步长、0.5 mm 范围） |
+| `align_labels`, `align_extra_cost` | 并排的器件，位号摆在同一侧（默认开）；和同排不一致的位号会改到同排的那一侧，挡路的位号让开，代价最多增加 `align_extra_cost`（默认 2.5） |
+| `group_far`, `group_companions`, `group_max_gap` | 挨在一起都放不下的元件，把位号成组摆到附近一块空地，排列和器件一致；夹在中间本来放得下的小器件一起带过去（默认开），空地最远离开器件 6 mm |
+| `far_search`, `far_max_gap` | 没摆上的元件再到远处找一轮（默认开），最远间距（默认 3 mm） |
+| `slide_step`, `slide_extra`, `max_slide` | 沿边滑动步长；默认最多滑到半边长，`slide_extra` 额外放宽，`max_slide` 是硬上限（默认 3 mm，限制大元件的计算量） |
+| `orientation` | `follow`（默认，跟随器件方向：横放器件的位号水平，竖放器件的位号竖排，不混用）/ `auto`（水平优先）/ `horizontal` / `keep`（保持原角度） |
+| `follow_fallback` | `follow` 时，同方向所有位置都放不下才允许改用另一方向，默认 false（不允许） |
+| `square_ratio` | `follow` 时，courtyard 长宽比小于此值的器件（圆形测试点、方形器件）两种文字方向都可以用，默认 1.3 |
+| `rotate_directions` | `follow` 时，竖放器件的方向优先级转 90°（上→左、左→上、右→下、下→右），位号贴着长边，默认 true |
+| `vertical_angle` | 竖排角度，默认 90（从下往上读） |
+| `w_direction`, `w_gap`, `w_slide`, `w_vertical` | 代价权重 |
+| `pad_include_mask`, `mask_expansion_min` | 焊盘按阻焊开窗计算（默认开）；阻焊扩展至少按多少 mm（默认 0） |
+| `avoid_vias` | 默认 true。设为 false 时位号可以压在过孔上（过孔塞孔/填充/盖油的工艺），过孔不再参与避让 |
+| `clearance`, `ignore_kinds` | 见上表；`ignore_kinds` 可写任意障碍类型，如 `["courtyard"]` |
+| `edge_piece_len` | 板框和丝印线条的离散段长 |
+| `max_courtyard_ratio` | courtyard 超过板面积这个比例的元件（外壳、屏蔽罩之类）不当作障碍物，默认 0.3 |
+| `sides` | 处理哪一面 |
+| `skip_hidden`, `skip_locked` | 跳过隐藏位号 / 锁定封装 |
+| `normalize_justify` | 移动后的位号统一改为居中对齐（推荐保持 true） |
+| `on_fail` | `keep` / `hide` |
+| `ref_text_height`, `ref_text_width`, `ref_text_thickness` | 位号字体（mm） |
+| `resize_on_place` | 自动摆放时把位号统一成上面的字体（默认 false） |
+| `strategy_options` | 交给具体算法的参数，例如 `{"keep_existing_if_valid": true}`：已经合规的位号不动，只修有问题的 |
+
+## 代码结构与扩展接口
+
+```
+silk_placer/
+  geometry.py      Rect、旋转、线段/圆弧离散（纯几何，无依赖）
+  model.py         BoardModel / Part / Obstacle / Placement，可存取 JSON 快照
+  spatial.py       SpatialIndex 接口 + GridIndex 实现（可换 R-tree）
+  config.py        PlacerConfig
+  engine.py        run()：选零件 → 建索引 → 排序 → 调策略 → 独立复检 validate()
+  strategies/
+    base.py        PlacementStrategy、CollisionChecker、PlacementContext、注册表
+    rule_based.py  RingCandidateGenerator + RuleBasedStrategy（v0.1）
+  kicad_io.py      KiCad ↔ BoardModel，唯一依赖 kipy 的模块
+  preview.py       SVG 调试预览
+  settings_store.py 设置分层读写（插件默认 / 工程），只存差异
+  gui.py           wxPython 设置窗口，由 FIELDS 表生成：加选项只需加一行 FieldSpec
+  cli.py           命令行 / 插件入口（run / settings）
+  menu.py          工具栏按钮的弹出菜单
+menu.py, place.py, restore.py, settings.py   插件动作的入口（只有 menu 默认显示按钮）
+tools/
+  build_pcm.py     打 PCM 安装包，并按 KiCad 官方 schema 校验 metadata.json 和 plugin.json
+  schemas/         KiCad 的 pcm.v1 / api.v1 schema
+```
+
+算法和 KiCad 完全解耦：策略只接触 `BoardModel`，所以新算法可以拿 `--dump`
+导出的真实板子快照离线反复跑，用 `--preview` 看结果，`engine.validate()` 会独立
+复检所有重叠，适合做回归测试。
+
+新增一个算法：
+
+```python
+# silk_placer/strategies/my_strategy.py
+from .base import PlacementStrategy, register
+from .rule_based import RingCandidateGenerator
+
+@register("anneal")
+class AnnealStrategy(PlacementStrategy):
+    def place(self, ctx, parts):
+        gen = RingCandidateGenerator(self.cfg)      # 复用候选生成
+        ...                                         # ctx.checker.check(rect, side) 做碰撞
+        ...                                         # ctx.commit / ctx.uncommit 支持拆了重摆
+        return placements
+```
+
+然后在 `strategies/__init__.py` 里 `from . import my_strategy`，配置里写
+`"strategy": "anneal"` 即可。新算法的参数放在 `strategy_options` 里，想在设置窗口里露出来，
+就在 `gui.FIELDS` 里加一行，例如
+`FieldSpec("strategy_options.iterations", "迭代次数", "float", ADVANCED, "退火")`。处理顺序在 `engine.ORDERINGS` 里加函数，
+障碍物类型在 `model.ObstacleKind` 里加枚举并在 `clearance` 给默认值。
+
+## 已知限制 / 后续方向
+
+- 贪心为主：只有与「留在原位的失败位号」冲突时才拆了重摆，其他情况不回溯，结果依赖处理顺序。
+  下一步可做：成排元件对齐、拆了重摆（rip-up）、全局优化（模拟退火等）。
+- 碰撞用轴对齐矩形：非 90° 旋转的元件会偏保守；可换成多边形（shapely）。
+- 文字落在板内开槽**内部**不会被识别（只检查开槽边线）。
+- 规则区域（rule area）、尺寸标注、丝印层上的铺铜还没作为障碍物。
+- 找不到位置时还不会尝试缩小字号。

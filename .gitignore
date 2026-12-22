@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# build output (tools/build_pcm.py)
+dist/
+
+# written by the plugin at run time
+/config.json
+/last_*.log
+/last_*.json
+
+# local backups
+*.bak
