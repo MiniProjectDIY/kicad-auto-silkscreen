@@ -104,6 +104,11 @@ in the order of the parts. In this order of preference:
 - one after the other beyond an end of the row
 - together in a free area nearby, up to `group_max_gap` away, once all other parts are placed
 
+If the references of similar parts side by side end up in three or more places, some of them far away, or if a part of
+a row has no position at the end, the row is done again: all these references go beyond the ends of the row, in the
+order of the parts. References in the way make room, for example by changing to the other side of their part (at most
+`push_max`). This is only kept if every reference involved gets a position.
+
 A row that does better part by part, and every other part, goes through the steps below (by default from the largest
 courtyard to the smallest, so large parts get their position first):
 
@@ -111,7 +116,7 @@ courtyard to the smallest, so large parts get their position first):
    steps beyond that: direction (above → left → right → below; for upright parts turned by 90° to left → above →
    below → right) × text angle (along the long side of the part; parts that are about square, such as SOT-23-6,
    prefer horizontal text; with `follow_fallback` the other direction is the last resort)
-   × distance (from 0.15 mm in steps of 0.2 mm up to 1.5 mm; in tight places also closer, down to reaching into
+   × distance (from 0.05 mm in steps of 0.2 mm up to 1.5 mm; in tight places also closer, down to reaching into
    the part's own courtyard as far as the `courtyard` clearance allows) × sliding along the edge (0, ±0.2, ±0.4 … up to half
    the edge length)
 2. Each candidate gets a cost: `direction rank × 1.0 + extra distance × 1.5/mm + sliding × 0.8/mm`, plus 4.0 for
@@ -146,7 +151,7 @@ Obstacles and their clearances (`clearance`, mm):
 
 | Kind | Source | Default |
 |---|---|---|
-| pad | Pads with a solder mask opening (on the side of the opening; area = pad + mask expansion). Pads covered by solder mask count as tracks and are not avoided; NPTH holes are avoided on both sides | 0.15 |
+| pad | Pads with a solder mask opening (on the side of the opening; area = pad + mask expansion). Pads covered by solder mask count as tracks and are not avoided; NPTH holes are avoided on both sides. Some board houses need more to print the text completely | 0.05 |
 | via | Vias (both sides) | 0.10 |
 | courtyard | Courtyards of parts, including the part's own; 0.25 mm of overlap is allowed by default. Footprints whose pads are all covered by solder mask (net ties, say) are not avoided | -0.25 |
 | silk | Silkscreen lines of footprints, visible fields such as Value, silkscreen graphics and text on the board (text is measured by its actual strokes) | 0.15 |

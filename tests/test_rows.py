@@ -163,6 +163,103 @@ def test_row_that_is_closed_in_goes_to_a_free_area_together():
     assert not any(p.group for p in res.placements) and res.violations == []
 
 
+def _row_with_two_parts_closed_in():
+    """R1 ... R6 side by side. There is room above R3 to R6 only, and beyond the right end."""
+    b = Builder(60, 30)
+    for i in range(6):
+        b.chip(f"R{i + 1}", 20 + 1.7 * i, 15, 90, "0603")
+    block(b, Rect(0, 0, 60, 11.4), Rect(0, 11.4, 22.5, 13.4), Rect(0, 11.4, 19.1, 30), Rect(0, 16.6, 34, 30),
+          Rect(29.4, 11.4, 60, 13.9))
+    return b
+
+
+def test_whole_row_goes_to_its_end_if_a_part_of_it_finds_no_spot():
+    m = _row_with_two_parts_closed_in().build()
+    res = run(m, PlacerConfig())
+    pl = by_ref(res)
+    assert res.violations == [] and not res.failed
+    rects = [pl[f"R{i}"].rect for i in range(1, 7)]
+    assert {p.direction for p in res.placements} == {"row end right"}
+    assert all(a.x1 < b.x0 for a, b in zip(rects, rects[1:])) and len({round(r.cy, 3) for r in rects}) == 1
+    assert rects[0].x0 - m.part_by_ref("R6").courtyard.x1 < 0.5
+
+
+def test_labels_make_room_for_a_row_that_goes_to_its_end():
+    """D1 ... D3 have their labels on the left, where the row's labels need the space next to D1."""
+    b = _row_with_two_parts_closed_in()
+    for i in range(3):
+        b.chip(f"D{i + 1}", 38, 15.2 + 1.7 * i, 0, "0603")
+    stay = by_ref(run(b.build(), PlacerConfig(push_away=False)))
+    assert not stay["R1"].ok and stay["R3"].direction == "row top" and stay["D1"].direction == "row left"
+    res = run(b.build(), PlacerConfig())
+    pl = by_ref(res)
+    assert res.violations == [] and not res.failed
+    assert {pl[f"R{i}"].direction for i in range(1, 7)} == {"row end right"}
+    assert pl["D1"].direction == "moved right"                         # only the one that is in the way
+    assert pl["D2"].rect == stay["D2"].rect and pl["D3"].rect == stay["D3"].rect
+    assert pl["D2"].group == pl["D3"].group == ("D2", "D3")
+
+
+def test_row_with_its_labels_in_many_places_is_put_together():
+    """R1 and R2 could go to a free area on their own; then the labels of six equal
+    parts would be in three places."""
+    b = _row_with_two_parts_closed_in()
+    b.obs = [o for o in b.obs if o.rect != Rect(0, 11.4, 19.1, 30)]        # room at the left end, a bit away
+    block(b, Rect(0, 11.4, 5, 30), Rect(15.5, 11.4, 19.1, 30), Rect(5, 16.6, 15.5, 30),
+          Rect(26.3, 11.4, 29.4, 13.4))                                    # and nothing above R5 and R6
+    res = run(b.build(), PlacerConfig())
+    pl = by_ref(res)
+    assert res.violations == [] and not res.failed
+    assert {pl[f"R{i}"].direction for i in range(1, 7)} == {"row end right"}
+
+
+def test_short_strip_makes_way_for_a_label_that_is_far_from_its_part():
+    """The labels of C1 and C2 fit above them or beyond their left end. The only
+    room next to X1 is where C2's label is."""
+    def board(with_x):
+        b = Builder(60, 40)
+        b.chip("C1", 20, 20, 90, "0603")
+        b.chip("C2", 21.7, 20, 90, "0603")
+        if with_x:
+            b.chip("X1", 21.7, 14.8, 90, "0603")
+        block(b, Rect(0, 0, 60, 13.2), Rect(0, 13.2, 20.7, 16.4), Rect(0, 16.4, 19.2, 18.7), Rect(22.7, 13.2, 60, 30), Rect(0, 21.6, 60, 23.5))
+        return b.build()
+    alone = by_ref(run(board(False), PlacerConfig()))
+    assert alone["C1"].ok and alone["C2"].ok
+    res = run(board(True), PlacerConfig())
+    pl = by_ref(res)
+    x1 = next(p for p in board(True).parts if p.ref == "X1")
+    assert res.violations == [] and not res.failed
+    assert pl["X1"].rect.gap_to(x1.courtyard) < 0.3
+    assert pl["C1"].direction == pl["C2"].direction == "row end left"
+
+
+def test_row_stays_as_it_is_if_somebody_would_lose_the_spot():
+    b = _row_with_two_parts_closed_in()
+    for i in range(3):
+        b.chip(f"D{i + 1}", 38, 15.2 + 1.7 * i, 0, "0603")
+    block(b, Rect(39.6, 12, 60, 30))                                   # D1's label can't change sides
+    cfg = dict(far_search=False, relax_on_fail=False)
+    got, before = by_ref(run(b.build(), PlacerConfig(**cfg))), by_ref(run(b.build(), PlacerConfig(push_away=False, **cfg)))
+    assert not got["R1"].ok and {r: p.rect for r, p in got.items()} == {r: p.rect for r, p in before.items()}
+
+
+def test_relaxed_label_survives_when_another_one_stays_in_place():
+    """R1 fits with the relaxed clearances only. R2 finds nothing and keeps its old
+    spot; that must not make R1 give up its own."""
+    b = Builder(60, 30)
+    b.chip("R1", 15, 15, 0, "0603")
+    top = b.parts[0].courtyard.y0 - 0.02
+    block(b, Rect(3, 3, 27, top - 1.15), Rect(3, top, 27, top + 0.01), Rect(3, top, 13.4, 27),   # 1.15 mm for 0.95
+          Rect(16.6, top, 27, 27), Rect(3, 15.9, 27, 27))
+    b.chip("R2", 45, 15, 0, "0603")
+    block(b, Rect(35, 3, 58, 14.2), Rect(35, 15.8, 58, 27), Rect(35, 3, 43.4, 27), Rect(46.6, 3, 58, 27))
+    res = run(b.build(), PlacerConfig())
+    pl = by_ref(res)
+    assert res.violations == [] and not pl["R2"].ok and pl["R2"].action == ""
+    assert pl["R1"].ok and pl["R1"].direction.startswith("relaxed")
+
+
 def test_real_board_r93_r95_and_the_ics_around_them():
     """Crop of the AFCI_X00 board. R93 and R95 lie between U41 and U42 with no
     room beside them. By hand, their labels went left, one after the other,
@@ -319,7 +416,7 @@ def test_label_reaches_into_its_own_courtyard_only_where_space_is_tight():
         m = b.build()
         pl = by_ref(run(m, PlacerConfig(directions=["top"], far_search=False, relax_on_fail=False, max_slide=0.0, **kw)))["R1"]
         return pl, pl.ok and m.part_by_ref("R1").courtyard.y0 - pl.rect.y1
-    assert label()[1] == pytest.approx(0.15)          # room enough: the usual distance
+    assert label()[1] == pytest.approx(PlacerConfig().gap)     # room enough: the usual distance
     assert label(gap=0.3)[1] == pytest.approx(0.15)   # closer than intended rather than not at all
     pl, gap = label(gap=0.0, clearance={"silk": 0.4})
     assert pl.ok and -0.25 <= gap < 0

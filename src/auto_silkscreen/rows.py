@@ -11,7 +11,9 @@ first (`place_rows`), in this order of preference:
   away   the whole strip in a free area nearby (`place_away`, run once all other
          labels are placed)
 
-A row that is better off part by part is left to the normal placement.
+A row that is better off part by part is left to the normal placement. If some
+of its parts find no spot in the end, the whole row goes to its ends after all,
+and other labels make room for it (engine.regroup_rows).
 In this module u runs along the row and v across it.
 """
 
@@ -21,7 +23,7 @@ import logging
 import math
 import time
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 from . import progress
 from .config import PlacerConfig
@@ -165,6 +167,7 @@ class RowPlacer:
         self.strategy = get_strategy(cfg.strategy)(cfg)
         self.gen = self.strategy.generator
         self.separation = max(cfg.clearance_for("ref"), 0.0) + 0.05
+        self.rows: List[Tuple[str, List[str]]] = []      # see find_rows
         self.homeless: List[Tuple[str, List[str]]] = []  # runs without a strip next to the row
         self._spots: Dict[tuple, Optional[float]] = {}
         self._snaps: Dict[tuple, Optional[Rect]] = {}
@@ -175,7 +178,7 @@ class RowPlacer:
         self.gaps = sorted((gap_cost(cfg, cfg.gap + d), cfg.gap + d) for d in gaps)
 
     # ------------------------------------------------------------------ helpers
-    def _run(self, axis: str, refs: List[str]) -> Optional[_Run]:
+    def measure(self, axis: str, refs: List[str]) -> Optional[_Run]:
         """None if the labels don't run along the parts (text direction setting)."""
         parts = [self.parts[r] for r in refs]
         angles = {self.gen.angles_for(p)[0] for p in parts}
@@ -228,7 +231,7 @@ class RowPlacer:
             self._snaps[key] = None if shift is None else rect.translate(*((0.0, shift) if axis == "x" else (shift, 0.0)))
         return self._snaps[key]
 
-    def _commit(self, run: _Run, strip: Strip, kind: str) -> Dict[str, Placement]:
+    def commit(self, run: _Run, strip: Strip, kind: str) -> Dict[str, Placement]:
         """Take the strip, or {} if a label fails the full check after all."""
         out, several = {}, len(run) > 1
         for p, r in zip(run.parts, strip.rects):
@@ -291,10 +294,11 @@ class RowPlacer:
                             best, budget = Strip(total, side, rects), total
         return best
 
-    def end_strip(self, run: _Run, budget: float, sides: Sequence[str]) -> Optional[Strip]:
-        """The labels one after the other beyond an end of the row, in the order
-        of the parts."""
-        cfg, best, n = self.cfg, None, len(run)
+    def end_spots(self, run: _Run, sides: Sequence[str]) -> Iterator[Tuple[Strip, float]]:
+        """Positions for the labels one after the other beyond an end of the row,
+        in the order of the parts, with how far each is off the middle of the row.
+        Nothing is checked."""
+        cfg, n = self.cfg, len(run)
         x = run.axis == "x"
         first, last = (run.box.x0, run.box.x1) if x else (run.box.y0, run.box.y1)
         middle = run.box.cy if x else run.box.cx
@@ -316,12 +320,17 @@ class RowPlacer:
                     cost = (n * (cfg.w_direction * rank[side] + 0.5 * cfg.w_slide * abs(shift))
                             + STRIP_GAP_WEIGHT * cfg.w_gap * sum(r.gap_to(p.courtyard)
                                                                 for r, p in zip(rects, run.parts)))
-                    if cost >= budget:
-                        continue
-                    strip_gap = Rect.union_all(rects).gap_to(run.box)
-                    total = self._try(run, rects, cost, budget, set(run.refs), strip_gap)
-                    if total is not None:
-                        best, budget = Strip(total, side, rects, strip_gap), total
+                    yield Strip(cost, side, rects, Rect.union_all(rects).gap_to(run.box)), abs(shift)
+
+    def end_strip(self, run: _Run, budget: float, sides: Sequence[str]) -> Optional[Strip]:
+        """The labels one after the other beyond an end of the row, in the order
+        of the parts."""
+        best = None
+        for s, _ in self.end_spots(run, sides):
+            if s.cost < budget:
+                total = self._try(run, s.rects, s.cost, budget, set(run.refs), s.gap)
+                if total is not None:
+                    best, budget = Strip(total, s.side, s.rects, s.gap), total
         return best
 
     def away_strip(self, run: _Run, budget: float) -> Optional[Strip]:
@@ -352,7 +361,7 @@ class RowPlacer:
         """Split the row into side strips with the lowest total cost. Returns the
         placed labels and the runs of parts that are left."""
         self._forget()
-        if self._run(axis, row) is None:
+        if self.measure(axis, row) is None:
             return {}, []
         # best[j]: (cost, start of the last strip, that strip, labels so far) for the first j parts
         best: List[tuple] = [(0.0, 0, None, ())]
@@ -363,7 +372,7 @@ class RowPlacer:
             for i in range(max(0, j - MAX_STRIP), j - 1):
                 budget = top[0] - best[i][0] - split[i]
                 if budget > 0:
-                    s = self.side_strip(self._run(axis, row[i:j]), budget, set(row), best[i][3])
+                    s = self.side_strip(self.measure(axis, row[i:j]), budget, set(row), best[i][3])
                     if s is not None:
                         top = (best[i][0] + split[i] + s.cost, i, s, best[i][3] + tuple(s.rects))
             best.append(top)
@@ -375,7 +384,7 @@ class RowPlacer:
             j = i
         done: Dict[str, Placement] = {}
         for i, j, s in reversed(strips):
-            done.update(self._commit(self._run(axis, row[i:j]), s, "row"))
+            done.update(self.commit(self.measure(axis, row[i:j]), s, "row"))
         left: List[List[str]] = [[]]
         for ref in row:
             if ref in done:
@@ -407,7 +416,7 @@ class RowPlacer:
                 continue
             total, found = SPLIT_COST * (len(segments) - 1), []
             for seg, sides in segments:
-                run = self._run(axis, seg)
+                run = self.measure(axis, seg)
                 strip = self.end_strip(run, budget - total, sides) if budget > total else None
                 if strip is None:
                     break
@@ -417,7 +426,7 @@ class RowPlacer:
                 best, budget = found, total
         done: Dict[str, Placement] = {}
         for run, strip in best:
-            done.update(self._commit(run, strip, "row end"))
+            done.update(self.commit(run, strip, "row end"))
         return done
 
     def place_away(self, placements: List[Placement], skip: Sequence[str] = ()) -> List[Placement]:
@@ -438,9 +447,9 @@ class RowPlacer:
             for r in refs:
                 self.ctx.uncommit(self.parts[r])
             self._forget()
-            run = self._run(axis, refs)
+            run = self.measure(axis, refs)
             strip = self.away_strip(run, cost)
-            new = self._commit(run, strip, "row away") if strip is not None else {}
+            new = self.commit(run, strip, "row away") if strip is not None else {}
             if new:
                 by_ref.update(new)
                 log.info("row %s: together %s, %.1f mm away (cost %.1f, one by one %.1f)", " ".join(refs), strip.side,
@@ -463,6 +472,7 @@ def place_rows(ctx: PlacementContext, cfg: PlacerConfig,
     if not rows:
         return {}, None
     placer = RowPlacer(ctx, cfg, parts)
+    placer.rows = rows
     done: Dict[str, Placement] = {}
     left = []
     for k, (axis, row) in enumerate(rows, 1):

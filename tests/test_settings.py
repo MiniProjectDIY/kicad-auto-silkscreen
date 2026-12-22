@@ -13,7 +13,7 @@ from auto_silkscreen.settings_store import SettingsStore, diff_config  # noqa: E
 def test_diff_only_changed_keys_and_nested():
     base = PlacerConfig()
     cfg = PlacerConfig(avoid_vias=False)
-    cfg.clearance = {**cfg.clearance, "pad": 0.15000000001, "edge": 0.5}   # float noise ignored
+    cfg.clearance = {**cfg.clearance, "pad": base.clearance["pad"] + 1e-11, "edge": 0.5}   # float noise ignored
     assert diff_config(cfg, base) == {"avoid_vias": False, "clearance": {"edge": 0.5}}
     assert diff_config(base, base) == {}
 

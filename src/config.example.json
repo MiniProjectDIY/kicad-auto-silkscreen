@@ -9,7 +9,7 @@
     "right",
     "bottom"
   ],
-  "gap": 0.15,
+  "gap": 0.05,
   "gap_step": 0.2,
   "fine_step": 0.05,
   "fine_range": 0.5,
@@ -34,7 +34,7 @@
   "w_square_vertical": 4.0,
   "w_near": 2.0,
   "clearance": {
-    "pad": 0.15,
+    "pad": 0.05,
     "via": 0.1,
     "courtyard": -0.25,
     "silk": 0.15,

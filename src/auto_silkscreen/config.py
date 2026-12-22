@@ -29,7 +29,7 @@ def read_json(path) -> dict:
 def _default_clearance() -> Dict[str, float]:
     # Minimum distance between the reference text bbox and each obstacle kind.
     return {
-        "pad": 0.15,
+        "pad": 0.05,
         "via": 0.10,
         "courtyard": -0.25,      # negative: labels may reach this far into a courtyard
         "silk": 0.15,
@@ -48,7 +48,7 @@ class PlacerConfig:
 
     # --- candidate generation (used by the rule strategy) -------------------
     directions: List[str] = field(default_factory=lambda: ["top", "left", "right", "bottom"])
-    gap: float = 0.15                   # first ring: distance from courtyard edge
+    gap: float = 0.05                   # first ring: distance from courtyard edge
     gap_step: float = 0.20
     fine_step: float = 0.05             # gap step within `fine_range` of the courtyard
     fine_range: float = 0.5

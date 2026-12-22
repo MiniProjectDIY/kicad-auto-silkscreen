@@ -15,15 +15,15 @@ import logging
 import math
 import time
 from collections import Counter
-from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from dataclasses import dataclass, field, replace
+from typing import Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
 from .config import PlacerConfig
 from .geometry import Rect
 from .i18n import N_, tr
 from .model import BoardModel, Obstacle, ObstacleKind, Part, Placement, Side
 from . import progress
-from .rows import place_rows
+from .rows import BREAK_COST, MAX_STRIP, SPLIT_COST, alike, place_rows
 from .spatial import GridIndex
 from .strategies import CollisionChecker, LegibilityChecker, PlacementContext, get_strategy
 
@@ -698,6 +698,302 @@ def _try_push(ctx, strategy, parts, by_ref, part, cand, owners, accept=None, lab
     return False
 
 
+REGROUP_SPOTS = 6          # positions of a strip looked at in detail, per end and labels in the way
+REGROUP_TRIES = 40         # arrangements of a row tried
+REGROUP_DISTANCE = 0.1     # cost per mm between a label and its part: the strip is read as a whole
+REGROUP_MOVE = 1.0         # cost per label that has to make room
+TORN_PLACES = 3            # similar parts side by side with their labels in this many places ...
+TORN_GAP = 2.0             # ... and one of them further away than this (mm): not readable as a row
+
+
+def regroup_rows(ctx: PlacementContext, cfg: PlacerConfig, parts: Dict[str, Part],
+                 placements: List[Placement], row_placer, last_resort: bool) -> List[Placement]:
+    """Similar parts side by side with their labels all over the place, and rows
+    with a part that found no spot at all (`last_resort`): take the labels of
+    these parts (of the whole row) and put them beyond its ends, in the order of
+    the parts. Up to `push_max` other labels make room, by changing sides if need
+    be. Kept only if every label involved ends up with a spot, so the number of
+    unplaced references never goes up.
+
+    The last resort also looks at single labels far from their part, or without
+    a spot, that would fit next to it but for a short strip (`make_way`)."""
+    by_ref = {pl.ref: pl for pl in placements}
+    mover = _RowMover(ctx, cfg, parts, by_ref, row_placer)
+    if not last_resort:
+        for axis, row in row_placer.rows:
+            for refs in mover.torn(axis, row):
+                mover.regroup(axis, refs, "labels in too many places")
+        return [by_ref[pl.ref] for pl in placements]
+
+    def poor():
+        return [r for r, pl in by_ref.items() if not pl.ok or (
+            not pl.group and pl.rect.gap_to(parts[r].courtyard) > TORN_GAP)]
+    for r in poor():
+        mover.make_way(r)
+    for axis, row in row_placer.rows:
+        lost = [r for r in row if not by_ref[r].ok]
+        if lost:
+            mover.regroup(axis, row, f"no spot for {', '.join(lost)}")
+    for r in poor():
+        mover.make_way(r)
+    return [by_ref[pl.ref] for pl in placements]
+
+
+@dataclass
+class _EndSpot:
+    """A strip beyond one end of a row, and the labels that would have to go."""
+    cost: float
+    strip: object                       # rows.Strip
+    run: object                         # its parts, see RowPlacer.measure
+    owners: FrozenSet[str]
+
+
+class _RowMover:
+    def __init__(self, ctx, cfg, parts, by_ref, row_placer):
+        self.ctx, self.cfg, self.parts, self.by_ref, self.rows = ctx, cfg, parts, by_ref, row_placer
+        self.axis_of = {r: axis for axis, row in row_placer.rows for r in row}
+        rctx = relaxed_context(ctx, cfg)
+        make = get_strategy(cfg.strategy)
+        self.near = [(ctx, make(cfg))]                           # searches for a label that makes room
+        self.far = [(ctx, make(far_config(cfg)))] if cfg.far_search else []
+        self.relaxed = [(rctx, make(rctx.cfg))] if cfg.relax_on_fail else []
+
+    def lift(self, old: Dict[str, Placement]) -> None:
+        for r in old:
+            self.ctx.uncommit(self.parts[r])
+            if self.ctx.legibility is not None:
+                self.ctx.legibility.leave(r)
+
+    def put_back(self, old: Dict[str, Placement]) -> None:
+        for r, pl in old.items():
+            self.ctx.commit(self.parts[r], pl)
+            if pl.group and self.ctx.legibility is not None:
+                self.ctx.legibility.join(pl.group, pl.group_gap)
+
+    # ------------------------------------------------------------------ what to do
+    def regroup(self, axis: str, refs: List[str], why: str, gain: float = math.inf) -> bool:
+        """The labels of these neighbouring parts of a row go to its ends, if that
+        costs them and those that make room less than `gain`."""
+        if any(not set(self.by_ref[r].group) <= set(refs) for r in refs):
+            return False
+        t0 = time.perf_counter()
+        old = {r: self.by_ref[r] for r in refs}
+        self.lift(old)
+        new = self.to_the_ends(axis, refs)
+        if new is not None and sum(pl.cost - self.by_ref[r].cost for r, pl in new.items()) >= gain:
+            self.lift(new)
+            self.put_back({r: self.by_ref[r] for r in new if r not in old})
+            new = None
+        if new is None:
+            self.put_back(old)
+            log.info("row %s: %s, but no good place at its ends either (%.2fs)", " ".join(refs), why, time.perf_counter() - t0)
+            return False
+        moved = [r for r in new if r not in old and new[r].rect != self.by_ref[r].rect]
+        self.by_ref.update(new)
+        log.info("row %s: %s, now all at its ends%s (%.2fs)", " ".join(refs), why,
+                 "; moved: " + ", ".join(f"{r} -> {new[r].direction}" for r in moved) if moved else "",
+                 time.perf_counter() - t0)
+        return True
+
+    def torn(self, axis: str, row: List[str]) -> List[List[str]]:
+        """Parts of the row that look like one unit, but have their labels in many
+        places (counting those without a spot, which can only end up in yet another
+        one). With the parts next to them whose label isn't near either."""
+        def away(r):
+            pl = self.by_ref[r]
+            return not pl.ok or pl.rect.gap_to(self.parts[r].courtyard) > TORN_GAP
+
+        def place(r):
+            pl = self.by_ref[r]
+            return pl.ok and (pl.group or label_side(self.parts[r], pl.rect))
+        out, start = [], 0
+        for end in range(1, len(row) + 1):
+            if end < len(row) and alike(self.parts[row[end - 1]], self.parts[row[end]], axis):
+                continue
+            unit = row[start:end]
+            if any(map(away, unit)) and len(set(map(place, unit))) >= TORN_PLACES:
+                first, last = start, end
+                while first > 0 and away(row[first - 1]):
+                    first -= 1
+                while last < len(row) and away(row[last]):
+                    last += 1
+                if not out or not set(out[-1]) & set(row[first:last]):
+                    out.append(row[first:last])
+            start = end
+        return out
+
+    def make_way(self, ref: str) -> bool:
+        """A label without a spot, or far away, may have room next to its part by
+        now. If only a short strip is in the way there, that moves to the end of
+        its row."""
+        part, before, (ctx, strategy) = self.parts[ref], self.by_ref[ref], self.near[0]
+
+        def take() -> bool:
+            pl = _best_spot(ctx, strategy, part)
+            if pl is None or (before.ok and pl.cost >= before.cost):
+                return False
+            ctx.commit(part, pl)
+            self.by_ref[ref] = pl
+            return True
+        ctx.uncommit(part)
+        if take():
+            return True
+        strips = {r for r, pl in self.by_ref.items() if self.cfg.push_away and self.parts[r].side == part.side
+                  and pl.ok and 0 < len(pl.group) <= self.cfg.push_max and self._beside_its_row(pl)}
+        tried = set()
+        for c in itertools.islice(strategy.generator.in_order(part, before.cost if before.ok else math.inf), PUSH_SCAN):
+            in_the_way = {self.by_ref[r].group for r in _only_label_blockers(ctx, part, c.rect, strips) or ()}
+            if len(in_the_way) != 1 or in_the_way <= tried:
+                continue
+            tried |= in_the_way
+            refs, = in_the_way
+            old = {r: self.by_ref[r] for r in refs}
+            self.lift(old)
+            if take():
+                gain = before.cost - self.by_ref[ref].cost if before.ok else math.inf
+                if self.regroup(self.axis_of[refs[0]], list(refs), f"in the way of {ref}", gain):
+                    return True
+                ctx.uncommit(part)
+                self.by_ref[ref] = before
+            self.put_back(old)
+        ctx.commit(part, before)
+        return False
+
+    # ------------------------------------------------------------------ where the strips could go
+    def spots(self, axis: str, refs: List[str], end: str, movable: Set[str], known: dict) -> List[_EndSpot]:
+        cfg, run_ = self.cfg, self.rows.measure(axis, refs)
+        if run_ is None:
+            return []
+        found: Dict[frozenset, List[_EndSpot]] = {}
+        for strip, off in self.rows.end_spots(run_, (end,)):
+            owners: Set[str] = set()
+            for p, rect in zip(run_.parts, strip.rects):
+                key = (p.ref, round(rect.cx, 3), round(rect.cy, 3))
+                if key not in known:
+                    known[key] = _only_label_blockers(self.ctx, p, rect, movable)
+                if known[key] is None:
+                    break
+                owners |= known[key]
+            else:
+                if len(owners) <= cfg.push_max:
+                    cost = (cfg.w_gap * strip.gap + cfg.w_slide * off + REGROUP_MOVE * len(owners) + REGROUP_DISTANCE
+                            * sum(r.gap_to(p.courtyard) for p, r in zip(run_.parts, strip.rects)))
+                    found.setdefault(frozenset(owners), []).append(_EndSpot(cost, strip, run_, frozenset(owners)))
+        return [s for same in found.values() for s in sorted(same, key=lambda s: s.cost)[:REGROUP_SPOTS]]
+
+    def to_the_ends(self, axis: str, row: List[str]) -> Optional[Dict[str, Placement]]:
+        """The cheapest arrangement of a lifted row at its ends, committed: the new
+        placements of the row and of every label that made room. None: there is none."""
+        side = self.parts[row[0]].side
+        movable = {r for r, pl in self.by_ref.items() if self.cfg.push_away and pl.ok and r not in row
+                   and self.parts[r].side == side and (not pl.group or self._beside_its_row(pl))}
+        first_end, last_end = ("left", "right") if axis == "x" else ("top", "bottom")
+        known: Dict[tuple, Optional[Set[str]]] = {}
+        arrangements: List[Tuple[float, int, List[_EndSpot]]] = []
+        for cut in range(len(row) + 1):                  # row[:cut] at the first end, the others at the last
+            if max(cut, len(row) - cut) > MAX_STRIP:
+                continue
+            first = self.spots(axis, row[:cut], first_end, movable, known) if cut else [None]
+            last = self.spots(axis, row[cut:], last_end, movable, known) if cut < len(row) else [None]
+            split = 0.0
+            if 0 < cut < len(row):
+                split = SPLIT_COST + BREAK_COST * alike(self.parts[row[cut - 1]], self.parts[row[cut]], axis)
+            for a, b in itertools.product(first, last):
+                spots = [s for s in (a, b) if s is not None]
+                if len(frozenset().union(*(s.owners for s in spots))) <= self.cfg.push_max:
+                    arrangements.append((split + sum(s.cost for s in spots), len(arrangements), spots))
+        arrangements.sort(key=lambda t: t[:2])
+        alone: Dict[int, bool] = {}                      # does this strip work without the other one?
+        best, tries = None, 0
+        for cost, _, spots in arrangements:
+            if tries >= REGROUP_TRIES or (best is not None and cost >= best[0]):
+                break
+            if len(spots) == 2:
+                for s in spots:
+                    if id(s) not in alone:
+                        tries += 1
+                        alone[id(s)] = self._try([s]) is not None
+                if not all(alone[id(s)] for s in spots):
+                    continue
+            tries += 1
+            got = self._try(spots)
+            if got is not None and (best is None or cost + got[0] < best[0]):
+                best = (cost + got[0], spots, got[1])
+        if best is None:
+            return None
+        self.lift({r: self.by_ref[r] for r in best[2]})
+        return self._commit(best[1], best[2])
+
+    @staticmethod
+    def _beside_its_row(pl: Placement) -> bool:
+        return pl.direction in ("row top", "row bottom", "row left", "row right")
+
+    # ------------------------------------------------------------------ trying one
+    def _try(self, spots: List[_EndSpot]) -> Optional[Tuple[float, List[str]]]:
+        """(what it costs the labels that make room, those labels), or None if one
+        of them finds no spot. Labels in a strip move alone or with their strip."""
+        owners = set().union(*(s.owners for s in spots))
+        with_strip = owners.union(*(self.by_ref[r].group for r in owners))
+        best = None
+        for lifted in [sorted(owners)] + ([sorted(with_strip)] if with_strip != owners else []):
+            old = {r: self.by_ref[r] for r in lifted}
+            self.lift(old)
+            new = self._commit(spots, lifted)
+            if new is not None:
+                extra = sum(max(0.0, new[r].cost - old[r].cost) for r in lifted)
+                if best is None or extra < best[0]:
+                    best = (extra, lifted)
+                self.lift(new)
+            self.put_back(old)
+        return best
+
+    def _commit(self, spots: List[_EndSpot], lifted: List[str]) -> Optional[Dict[str, Placement]]:
+        """Take the strips and find new spots for the labels lifted for them. None:
+        one of them has no spot (nothing is committed then)."""
+        new: Dict[str, Placement] = {}
+        for s in spots:
+            got = self.rows.commit(s.run, s.strip, "row end")
+            new.update(got)
+            if not got:
+                self.lift(new)
+                return None
+        strips = {self.by_ref[r].group for r in lifted} - {()}
+        for refs in sorted(strips, key=len, reverse=True):
+            if set(refs) <= set(lifted):
+                new.update(self.rows.place_row(self.axis_of[refs[0]], list(refs))[0])
+        for r in sorted((r for r in lifted if r not in new), key=lambda r: -self.parts[r].courtyard.area):
+            part = self.parts[r]
+            was_near = self.by_ref[r].rect.gap_to(part.courtyard) <= self.cfg.max_gap
+            pl = None
+            for i, (ctx, strategy) in enumerate(self.near + ([] if was_near else self.far) + self.relaxed):
+                pl = _best_spot(ctx, strategy, part)
+                if pl is not None:
+                    pl.direction = ("relaxed " if ctx is not self.ctx else "moved ") + pl.direction
+                    break
+            if pl is None:
+                self.lift(new)
+                return None
+            self.ctx.commit(part, pl)
+            new[r] = pl
+        for refs in strips:                              # what is left of a strip without those labels
+            rest = tuple(r for r in refs if r not in lifted)
+            for r in rest:
+                new[r] = replace(self.by_ref[r], group=rest if len(rest) > 1 else ())
+        return new
+
+
+def _best_spot(ctx: PlacementContext, strategy, part: Part) -> Optional[Placement]:
+    """The normal search and the one for narrow gaps, whichever finds the better spot."""
+    best, limit = None, math.inf
+    for find in (strategy.place_one, strategy.squeeze_in):
+        pl = find(ctx, part, limit)
+        if pl is not None and pl.ok:
+            total = strategy.total_cost(ctx, part, pl.rect, pl.cost)
+            if total < limit:
+                best, limit = pl, total
+    return best
+
+
 ALIGN_LINK_GAP = 1.5       # mm between courtyards for two parts to count as one row / column
 ALIGN_NEAR = 1.5           # labels further than this from their part don't take part
 ALIGN_TRIES = 6            # candidate spots tried per label
@@ -868,6 +1164,13 @@ def relaxed_config(cfg: PlacerConfig) -> PlacerConfig:
     return rcfg
 
 
+def relaxed_context(ctx: PlacementContext, cfg: PlacerConfig) -> PlacementContext:
+    """The same labels and obstacles, checked with the relaxed clearances."""
+    rcfg = relaxed_config(cfg)
+    return PlacementContext(ctx.board, rcfg, ctx.index, CollisionChecker(ctx.board, rcfg, ctx.index),
+                            handles=ctx.handles, legibility=ctx.legibility)
+
+
 def relaxed_pass(ctx: PlacementContext, cfg: PlacerConfig, parts: Dict[str, Part],
                  placements: List[Placement]) -> List[Placement]:
     """Last try for unplaced refs: labels may reach further into courtyards
@@ -882,8 +1185,7 @@ def relaxed_pass(ctx: PlacementContext, cfg: PlacerConfig, parts: Dict[str, Part
         rcfg.directions = list(dict.fromkeys(cfg.directions + CORNERS))
         rcfg.max_slide = max(cfg.max_slide, rcfg.max_gap)
         rcfg.slide_extra = max(cfg.slide_extra, rcfg.max_gap)
-    rctx = PlacementContext(ctx.board, rcfg, ctx.index, CollisionChecker(ctx.board, rcfg, ctx.index),
-                            handles=ctx.handles, legibility=ctx.legibility)
+    rctx = relaxed_context(ctx, rcfg)
     again = {pl.ref: pl for pl in get_strategy(cfg.strategy)(rcfg).place(rctx, failed)}
     n = sum(1 for pl in again.values() if pl.ok)
     log.info("relaxed pass (courtyard %.2f, silk/ref %.2f mm): %d of %d more placed",
@@ -955,7 +1257,7 @@ def resolve_kept_failures(ctx: PlacementContext, strategy, parts: Dict[str, Part
     for rnd in range(1, MAX_RIPUP_ROUNDS + 1):
         if not register_kept(ctx, parts, by_ref, registered):
             break
-        ripped = conflicting(ctx, parts, by_ref)
+        ripped = conflicting(ctx, parts, by_ref, registered)
         if not ripped:
             break
         log.info("rip-up round %d: %s conflict with references that stay in place", rnd,
@@ -1036,19 +1338,31 @@ def register_kept(ctx: PlacementContext, parts: Dict[str, Part], by_ref: Dict[st
     return any_kept
 
 
-def conflicting(ctx: PlacementContext, parts: Dict[str, Part], by_ref: Dict[str, Placement]) -> List[str]:
+def conflicting(ctx: PlacementContext, parts: Dict[str, Part], by_ref: Dict[str, Placement],
+                registered: Set[str]) -> List[str]:
     """Placed refs whose spot no longer passes the full check (collision +
-    legibility). They are left uncommitted; the others are re-committed."""
+    legibility). They are left uncommitted; the others are re-committed.
+    `registered`: refs that keep their old spot."""
     out = []
+    rctx = relaxed_context(ctx, ctx.cfg)
+    clr = ctx.cfg.clearance_for("ref")
+    kept = [(parts[r].side, kept_rect(parts[r], ctx.cfg)) for r in registered]
+
+    def fits(part: Part, pl: Placement) -> bool:
+        if ctx.check(part, pl.rect) is None:
+            return True
+        # a label placed with the relaxed clearances, or one next to such a label
+        return rctx.check(part, pl.rect) is None and (pl.direction.startswith("relaxed") or not any(
+            side == part.side and pl.rect.intersects(r, clr) for side, r in kept))
     for pl in by_ref.values():
         if not pl.ok:
             continue
         part = parts[pl.ref]
         ctx.uncommit(part)
-        if ctx.check(part, pl.rect) is not None:
-            out.append(pl.ref)
-        else:
+        if fits(part, pl):
             ctx.commit(part, pl)
+        else:
+            out.append(pl.ref)
     return out
 
 
@@ -1067,7 +1381,7 @@ def demote(ctx: PlacementContext, parts: Dict[str, Part], by_ref: Dict[str, Plac
                     by_ref[ref].action = "hide" if cfg.on_fail_misleading == "hide" else "keep_misleading"
                     by_ref[ref].note += "; old spot is misleading"
         register_kept(ctx, parts, by_ref, registered)
-        refs = conflicting(ctx, parts, by_ref)
+        refs = conflicting(ctx, parts, by_ref, registered)
 
 
 def run(board: BoardModel, cfg: PlacerConfig,
@@ -1112,6 +1426,7 @@ def run(board: BoardModel, cfg: PlacerConfig,
         placements = local_repair(ctx, strategy, by_part, placements)
     if row_placer is not None:
         progress.phase(0.46, 0.47, tr("Placing rows of references"))
+        placements = regroup_rows(ctx, cfg, by_part, placements, row_placer, last_resort=False)
         blocks = clusters_across_rows(cfg, by_part, placements, row_placer) if cfg.group_far else set()
         placements = row_placer.place_away(placements, skip=blocks)
     if cfg.group_far:
@@ -1129,6 +1444,8 @@ def run(board: BoardModel, cfg: PlacerConfig,
     if cfg.relax_on_fail:
         progress.phase(0.68, 0.78, tr("Trying smaller clearances"), ticks=True)
         placements = relaxed_pass(ctx, cfg, by_part, placements)
+    if row_placer is not None:
+        placements = regroup_rows(ctx, cfg, by_part, placements, row_placer, last_resort=True)
     if cfg.align_labels:
         progress.phase(0.78, 0.80, tr("Aligning references in rows"))
         placements = align_labels(ctx, cfg, by_part, placements)

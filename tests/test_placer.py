@@ -290,7 +290,7 @@ def test_follow_strict_fails_instead_of_rotating_and_fallback_is_last_resort():
 
 def test_partial_clearance_in_constructor_keeps_defaults():
     cfg = PlacerConfig(clearance={"courtyard": -0.2})
-    assert cfg.clearance["pad"] == 0.15 and cfg.clearance["courtyard"] == -0.2
+    assert cfg.clearance["pad"] == 0.05 and cfg.clearance["courtyard"] == -0.2
     cfg = PlacerConfig(clearance={k: -0.1 for k in PlacerConfig().clearance})
     from auto_silkscreen.strategies.base import CollisionChecker
     assert CollisionChecker(None, cfg, None)._reach > 0          # never a negative query radius
