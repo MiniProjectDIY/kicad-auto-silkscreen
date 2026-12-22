@@ -281,9 +281,9 @@ def test_follow_strict_fails_instead_of_rotating_and_fallback_is_last_resort():
     for r in (Rect(c.x0 - 6, c.y0 - 4, c.x0 - 0.05, c.y1 + 4), Rect(c.x1 + 0.05, c.y0 - 4, c.x1 + 6, c.y1 + 4),
               Rect(c.x0 - 6, c.y1 + 0.05, c.x1 + 6, c.y1 + 6)):
         b.obs.append(Obstacle(r, ObstacleKind.SILK, Side.TOP))       # left, right, bottom blocked
-    strict = run(b.build(), PlacerConfig())
+    strict = run(b.build(), PlacerConfig(far_max_gap=3.0))           # doesn't get past the obstacles
     assert not strict.placements[0].ok
-    loose = run(b.build(), PlacerConfig(follow_fallback=True))
+    loose = run(b.build(), PlacerConfig(far_max_gap=3.0, follow_fallback=True))
     pl = loose.placements[0]
     assert pl.ok and is_vertical(pl.angle) and pl.direction == "top"
 
@@ -388,9 +388,10 @@ def test_misleading_old_spot_is_not_kept_and_does_not_push_neighbours():
     b.chip("B1", 30, 10, 0, "0402")
     b.obs.append(Obstacle(Rect(25, 5, 35, 15), ObstacleKind.SILK, Side.TOP))
     m = b.build()
-    spot = by_ref(run(make_copy(m), PlacerConfig(orientation="horizontal", assoc_labelled_neighbour=False)))["A1"].rect
+    cfg = PlacerConfig(orientation="horizontal", assoc_labelled_neighbour=False, far_max_gap=3.0)   # B1 stays boxed in
+    spot = by_ref(run(make_copy(m), cfg))["A1"].rect
     m.part_by_ref("B1").text_rect = Rect.from_center(spot.cx, spot.cy, 1.2, 0.95)
-    res = run(m, PlacerConfig(orientation="horizontal", assoc_labelled_neighbour=False))
+    res = run(m, cfg)
     pl = by_ref(res)
     assert not pl["B1"].ok and pl["B1"].action == "keep_misleading"   # stays where it was
     old = m.part_by_ref("B1").text_rect
@@ -662,7 +663,8 @@ def _boxed_cluster():
     return b.build()
 
 
-GROUP_CFG = dict(far_search=True, push_away=False, relax_on_fail=False, order="ref", w_relpos=0.0)
+# far_max_gap: a single label can't get across the ring of _boxed_cluster
+GROUP_CFG = dict(far_search=True, far_max_gap=3.0, push_away=False, relax_on_fail=False, order="ref", w_relpos=0.0)
 
 
 def test_unplaceable_cluster_gets_one_block_that_mirrors_the_parts_and_takes_the_middle_one_along():

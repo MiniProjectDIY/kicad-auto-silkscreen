@@ -128,7 +128,7 @@ courtyard to the smallest, so large parts get their position first):
 
    Better no position than one that gets misread.
 4. After the first round, parts without a position get a search further away (`far_search`, on by default, up to
-   3 mm, with the four corners and without the sliding limit). This happens once all other parts are placed, so it
+   5 mm, with the four corners and without the sliding limit). This happens once all other parts are placed, so it
    doesn't take nearby positions away from them.
 5. What is still unplaced is tried once more with smaller clearances (`relax_on_fail`, on by default: 0.35 mm of
    courtyard overlap, 0.08 mm to silkscreen and references; pads, vias, the board edge and the legibility rules
@@ -241,8 +241,8 @@ The window saves to the two JSON files below. Later layers override earlier ones
 | `align_labels`, `align_extra_cost` | Same side for the references of parts in a row (on by default): a reference that differs moves to the side the row uses, and references in the way make room, for at most `align_extra_cost` more (default 2.5) |
 | `group_far`, `group_companions`, `group_max_gap` | References of adjacent parts that don't fit go to one free area nearby, arranged like the parts; small parts in between that would fit come along (on by default). The area is at most 6 mm from the parts; this limit also applies to the strips of `place_rows` |
 | `place_rows` | Place the references of parts in a row as one strip (on by default, see above). Has no effect with `keep_existing_if_valid` |
-| `far_search`, `far_max_gap` | Search further away for unplaced references (on by default), and how far (default 3 mm) |
-| `slide_step`, `slide_extra`, `max_slide` | Step for sliding along the edge; up to half the edge length by default, `slide_extra` allows more, `max_slide` is the hard limit (default 3 mm, keeps large parts fast) |
+| `far_search`, `far_max_gap` | Search further away for unplaced references (on by default), and how far (default 5 mm) |
+| `slide_step`, `slide_extra`, `max_slide` | Step for sliding along the edge; up to half the edge length by default, `slide_extra` allows more, `max_slide` is the hard limit (default 5 mm, keeps large parts fast) |
 | `orientation` | `follow` (default: along the long side of the part, horizontal for parts that are about square) / `auto` (horizontal first) / `horizontal` / `keep` (current angle) |
 | `follow_fallback` | With `follow`: allow the other text direction once nothing fits in the part's own direction (default false) |
 | `square_ratio` | With `follow`: parts whose courtyard aspect ratio is below this (round test points, SOT-23-6, many ICs) count as square: horizontal text preferred, vertical allowed (default 1.3) |

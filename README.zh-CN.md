@@ -106,7 +106,7 @@ python -m auto_silkscreen --from-snapshot ../demo.json --preview out.svg
    - 就近：位号到自己器件 courtyard 的间隙，不能比到其他有位号的器件（courtyard 去掉允许侵入的部分）大出 0.05 mm 以上（`assoc_tolerance`）
    - 顺序：上下相邻、位号又在同一列的器件，位号的上下顺序必须和器件一致；左右相邻同理
    宁可摆不上，也不摆到会让人误读的位置
-4. 第一轮摆完后，没摆上的元件再到远处找一轮（`far_search`，默认开，最远 3 mm，加上四个角、不限制滑动）。
+4. 第一轮摆完后，没摆上的元件再到远处找一轮（`far_search`，默认开，最远 5 mm，加上四个角、不限制滑动）。
    这一轮在其他元件都摆好之后才做，所以不会抢走别人近处的位置
 5. 还没摆上的，放宽间距再试一轮（`relax_on_fail`，默认开：courtyard 允许侵入 0.35 mm，丝印/位号间距 0.08 mm；
    焊盘、过孔、板框和归属规则不放宽）
@@ -203,8 +203,8 @@ Solder Mask/Paste）。板子设置通过读取板文件文本获得（IPC API �
 | `align_labels`, `align_extra_cost` | 并排的器件，位号摆在同一侧（默认开）；和同排不一致的位号会改到同排的那一侧，挡路的位号让开，代价最多增加 `align_extra_cost`（默认 2.5） |
 | `group_far`, `group_companions`, `group_max_gap` | 挨在一起都放不下的元件，把位号成组摆到附近一块空地，排列和器件一致；夹在中间本来放得下的小器件一起带过去（默认开），空地最远离开器件 6 mm；`place_rows` 整条挪开时也用这个上限 |
 | `place_rows` | 同一排器件的位号作为一条整体摆放（默认开，见上文）。`keep_existing_if_valid` 打开时不起作用 |
-| `far_search`, `far_max_gap` | 没摆上的元件再到远处找一轮（默认开），最远间距（默认 3 mm） |
-| `slide_step`, `slide_extra`, `max_slide` | 沿边滑动步长；默认最多滑到半边长，`slide_extra` 额外放宽，`max_slide` 是硬上限（默认 3 mm，限制大元件的计算量） |
+| `far_search`, `far_max_gap` | 没摆上的元件再到远处找一轮（默认开），最远间距（默认 5 mm） |
+| `slide_step`, `slide_extra`, `max_slide` | 沿边滑动步长；默认最多滑到半边长，`slide_extra` 额外放宽，`max_slide` 是硬上限（默认 5 mm，限制大元件的计算量） |
 | `orientation` | `follow`（默认，跟随器件：文字沿长边，接近正方形的器件用水平文字）/ `auto`（水平优先）/ `horizontal` / `keep`（保持原角度） |
 | `follow_fallback` | `follow` 时，同方向所有位置都放不下才允许改用另一方向，默认 false（不允许） |
 | `square_ratio` | `follow` 时，courtyard 长宽比小于此值的器件（圆形测试点、SOT-23-6、多数 IC）算作方形：优先水平，也允许竖排，默认 1.3 |

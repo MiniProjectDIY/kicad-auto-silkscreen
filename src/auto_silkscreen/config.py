@@ -71,8 +71,8 @@ class PlacerConfig:
     push_away: bool = True              # unplaced refs: move label neighbours further out of the way
     push_max: int = 3                   # ... at most this many labels per move
     far_search: bool = True             # second pass for unplaced refs: further out + corners
-    far_max_gap: float = 3.0            # how far that second pass may go (mm)
-    max_slide: float = 3.0              # hard cap on sliding (bounds work on big parts)
+    far_max_gap: float = 5.0            # how far that second pass may go (mm)
+    max_slide: float = 5.0              # hard cap on sliding (bounds work on big parts)
     orientation: str = "follow"         # "follow" | "auto" | "horizontal" | "keep"
     rotate_directions: bool = True      # follow: vertical parts turn the direction priority
     follow_fallback: bool = False       # follow: if nothing fits, also try the other text direction
