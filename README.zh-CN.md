@@ -86,12 +86,19 @@ python -m silk_placer --from-snapshot ../demo.json --preview out.svg
 
 ## 摆放规则
 
-对每个元件（默认按 courtyard 面积从大到小，大件先占好位置）：
+成排、成列的同类器件最先处理（`place_rows`，默认开）：位号按器件的顺序作为一条整体摆放，依次尝试：
+
+- 紧挨各自的器件，全部在同一侧并对齐（很长的一排可能分成几段）
+- 依次排在这一排的某一端之外
+- 其他器件都摆好之后，一起挪到附近的空地，最远 `group_max_gap`
+
+单独摆更好的那些排，以及其余所有元件，按下面的步骤处理（默认按 courtyard 面积从大到小，大件先占好位置）：
 
 1. 在 courtyard 外框周围生成候选位置（离 courtyard 0.5 mm 以内按 0.05 mm 细分，再往外按 `gap_step`）：
-   方向（上 → 左 → 右 → 下；竖放器件转 90° 变成 左 → 上 → 下 → 右）× 文字角度（跟随器件方向：只用与器件一致的方向；`follow_fallback` 打开时另一方向作为最后手段）
-   × 间距圈（0.15 mm 起，每 0.2 mm 一圈，最远 1.5 mm）× 沿边滑动（0, ±0.2, ±0.4 … 最多半边长）
-2. 每个候选按代价打分：`方向序号×1.0 + 额外间距×1.5/mm + 滑动×0.8/mm + 竖排0.6`
+   方向（上 → 左 → 右 → 下；竖长的器件转 90° 变成 左 → 上 → 下 → 右）× 文字角度（沿器件的长边；SOT-23-6 这类接近正方形的器件优先水平；`follow_fallback` 打开时另一方向作为最后手段）
+   × 间距圈（0.15 mm 起，每 0.2 mm 一圈，最远 1.5 mm；空间紧张时可以更近，直到压进自己的 courtyard，深度以 `courtyard` 间距允许的为限）× 沿边滑动（0, ±0.2, ±0.4 … 最多半边长）
+2. 每个候选按代价打分：`方向序号×1.0 + 额外间距×1.5/mm + 滑动×0.8/mm`，方形器件用竖排再加 4.0。
+   竖长器件的左和右、方形器件的上和下几乎同等。紧贴别的器件或位号的位置容易看错，最多再加 2.0（`w_near`）
 3. 取代价最低、通过碰撞检查和**归属检查**的位置，写入索引作为后续元件的障碍物。归属检查（`legibility`，默认开）：
    - 就近：位号到自己器件 courtyard 的间隙，不能比到其他有位号的器件（courtyard 去掉允许侵入的部分）大出 0.05 mm 以上（`assoc_tolerance`）
    - 顺序：上下相邻、位号又在同一列的器件，位号的上下顺序必须和器件一致；左右相邻同理
@@ -188,15 +195,18 @@ Solder Mask/Paste）。板子设置通过读取板文件文本获得（IPC API �
 | `on_fail_misleading` | 放不下且原位置会造成误读时：`keep`（默认，原地不动、不挤走别人、提示手动调整）/ `hide` |
 | `fine_step`, `fine_range` | 离 courtyard 多近以内用细步长（默认 0.05 mm 步长、0.5 mm 范围） |
 | `align_labels`, `align_extra_cost` | 并排的器件，位号摆在同一侧（默认开）；和同排不一致的位号会改到同排的那一侧，挡路的位号让开，代价最多增加 `align_extra_cost`（默认 2.5） |
-| `group_far`, `group_companions`, `group_max_gap` | 挨在一起都放不下的元件，把位号成组摆到附近一块空地，排列和器件一致；夹在中间本来放得下的小器件一起带过去（默认开），空地最远离开器件 6 mm |
+| `group_far`, `group_companions`, `group_max_gap` | 挨在一起都放不下的元件，把位号成组摆到附近一块空地，排列和器件一致；夹在中间本来放得下的小器件一起带过去（默认开），空地最远离开器件 6 mm；`place_rows` 整条挪开时也用这个上限 |
+| `place_rows` | 同一排器件的位号作为一条整体摆放（默认开，见上文）。`keep_existing_if_valid` 打开时不起作用 |
 | `far_search`, `far_max_gap` | 没摆上的元件再到远处找一轮（默认开），最远间距（默认 3 mm） |
 | `slide_step`, `slide_extra`, `max_slide` | 沿边滑动步长；默认最多滑到半边长，`slide_extra` 额外放宽，`max_slide` 是硬上限（默认 3 mm，限制大元件的计算量） |
-| `orientation` | `follow`（默认，跟随器件方向：横放器件的位号水平，竖放器件的位号竖排，不混用）/ `auto`（水平优先）/ `horizontal` / `keep`（保持原角度） |
+| `orientation` | `follow`（默认，跟随器件：文字沿长边，接近正方形的器件用水平文字）/ `auto`（水平优先）/ `horizontal` / `keep`（保持原角度） |
 | `follow_fallback` | `follow` 时，同方向所有位置都放不下才允许改用另一方向，默认 false（不允许） |
-| `square_ratio` | `follow` 时，courtyard 长宽比小于此值的器件（圆形测试点、方形器件）两种文字方向都可以用，默认 1.3 |
-| `rotate_directions` | `follow` 时，竖放器件的方向优先级转 90°（上→左、左→上、右→下、下→右），位号贴着长边，默认 true |
+| `square_ratio` | `follow` 时，courtyard 长宽比小于此值的器件（圆形测试点、SOT-23-6、多数 IC）算作方形：优先水平，也允许竖排，默认 1.3 |
+| `rotate_directions` | `follow` 时，竖长器件的方向优先级转 90°（上→左、左→上、右→下、下→右），位号贴着长边，默认 true |
 | `vertical_angle` | 竖排角度，默认 90（从下往上读） |
-| `w_direction`, `w_gap`, `w_slide`, `w_vertical` | 代价权重 |
+| `w_direction`, `w_gap`, `w_slide`, `w_vertical` | 代价权重；`w_vertical`（默认 0.6）只用于 `auto` |
+| `w_square_vertical` | `follow` 时，方形器件用竖排文字的代价（默认 4） |
+| `w_near` | 紧贴别的器件或位号的代价（默认 2，0 = 不考虑） |
 | `pad_include_mask`, `mask_expansion_min` | 焊盘按阻焊开窗计算（默认开）；阻焊扩展至少按多少 mm（默认 0） |
 | `avoid_vias` | 默认 true。设为 false 时位号可以压在过孔上（过孔塞孔/填充/盖油的工艺），过孔不再参与避让 |
 | `clearance`, `ignore_kinds` | 见上表；`ignore_kinds` 可写任意障碍类型，如 `["courtyard"]` |
@@ -247,7 +257,8 @@ src/                   KiCad 里插件目录的全部内容
     model.py           BoardModel / Part / Obstacle / Placement，可存取 JSON 快照
     spatial.py         SpatialIndex 接口 + GridIndex 实现（可换 R-tree）
     config.py          PlacerConfig
-    engine.py          run()：选零件 → 建索引 → 排序 → 调策略 → 独立复检 validate()
+    engine.py          run()：选零件 → 建索引 → 成排摆放 → 调策略 → 独立复检 validate()
+    rows.py            成排、成列的器件，位号整条摆放
     strategies/
       base.py          PlacementStrategy、CollisionChecker、PlacementContext、注册表
       rule_based.py    RingCandidateGenerator + RuleBasedStrategy
@@ -301,6 +312,7 @@ class AnnealStrategy(PlacementStrategy):
 
 ## 已知限制 / 后续方向
 
+- 很长的一排中间有障碍时会分成几段，各段可能在不同的侧。
 - 贪心为主：只有上面说的几种情况才会拆了重摆，结果依赖处理顺序。下一步可做：全局优化（模拟退火等）。
 - 碰撞用轴对齐矩形：非 90° 旋转的元件会偏保守；可换成多边形（shapely）。
 - 文字落在板内开槽**内部**不会被识别（只检查开槽边线）。

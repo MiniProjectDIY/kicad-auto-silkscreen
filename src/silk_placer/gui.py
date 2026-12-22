@@ -66,14 +66,14 @@ FIELDS: List[FieldSpec] = [
               "Checked directions are used. The higher in the list, the more preferred.",
               choices=DIRECTION_CHOICES),
     FieldSpec("orientation", "Text direction", "choice", GENERAL, "Placement",
-              "Follow the part: horizontal parts get horizontal references, vertical parts vertical ones.",
+              "Follow the part: the text runs along the long side of the part. Parts that are about square "
+              "(SOT-23-6, many ICs) get horizontal text, which is easier to read.",
               choices=[("follow", "Follow the part (recommended)"),
                        ("auto", "Horizontal first, vertical if it doesn't fit"),
                        ("horizontal", "Horizontal only"), ("keep", "Keep the current angle")]),
     FieldSpec("follow_fallback", "Allow the other text direction if nothing fits", "bool", GENERAL, "Placement",
-              "Only with “Follow the part”. Off by default: references of horizontal parts always stay "
-              "horizontal, those of vertical parts vertical. When on, the other direction is tried once "
-              "nothing fits in the part's own direction."),
+              "Only with “Follow the part”. Off by default: the text of long parts always runs along their "
+              "long side. When on, the other direction is tried once nothing fits in that direction."),
     FieldSpec("rotate_directions", "Turn the direction priority for vertical parts", "bool", GENERAL, "Placement",
               "Only with “Follow the part”: for vertical parts, above/left/right/below are turned by 90°. "
               "“Above” first becomes “left” first, so the reference sits along the long side."),
@@ -111,7 +111,8 @@ FIELDS: List[FieldSpec] = [
               "Has no effect when “Avoid vias” is off.", rng=CLEAR),
     FieldSpec("clearance.courtyard", "Courtyards (negative = may overlap)", "float", SPACING,
               "Minimum distance to obstacles (mm)",
-              "A negative value lets a reference reach that far into a courtyard: -0.25 means at most 0.25 mm.",
+              "A negative value lets a reference reach that far into a courtyard, its own part's included: "
+              "-0.25 means at most 0.25 mm.",
               rng=CLEAR),
     FieldSpec("clearance.silk", "Other silkscreen", "float", SPACING, "Minimum distance to obstacles (mm)", rng=CLEAR),
     FieldSpec("clearance.ref", "Other references", "float", SPACING, "Minimum distance to obstacles (mm)", rng=CLEAR),
@@ -129,6 +130,11 @@ FIELDS: List[FieldSpec] = [
               inline_help=True),
 
     # ---- Advanced ----------------------------------------------------------
+    FieldSpec("place_rows", "Place references of parts in a row together", "bool", ADVANCED, "Algorithm",
+              "References of similar parts side by side (or stacked) are placed as a unit, in the order of the "
+              "parts: all on one side and in line; if there is no room, one after the other beyond an end of the "
+              "row; otherwise together in a free area nearby. Has no effect with “Leave references that are "
+              "already fine”."),
     FieldSpec("legibility", "Prevent mix-ups between parts", "bool", ADVANCED, "Algorithm",
               "A reference must be nearer to its own part than to any other, and references of parts above or "
               "beside each other must be in the same order as the parts. Better no position than one that gets "
@@ -155,6 +161,14 @@ FIELDS: List[FieldSpec] = [
               rng=(0.0, 10.0, 0.1), digits=1),
     FieldSpec("w_vertical", "Vertical text (with “Horizontal first”)", "float", ADVANCED,
               "Cost weights (the lowest cost wins)", rng=(0.0, 10.0, 0.1), digits=1),
+    FieldSpec("w_square_vertical", "Vertical text on square parts", "float", ADVANCED,
+              "Cost weights (the lowest cost wins)",
+              "Only with “Follow the part”: parts that are about square get vertical text only if every horizontal "
+              "position costs this much more.", rng=(0.0, 20.0, 0.5), digits=1),
+    FieldSpec("w_near", "Squeezed against another part", "float", ADVANCED, "Cost weights (the lowest cost wins)",
+              "For positions that are allowed, but where the reference sits right against another part or "
+              "another reference and is easily misread. The higher the weight, the more they are avoided.",
+              rng=(0.0, 10.0, 0.1), digits=1),
     FieldSpec("w_relpos", "Per swap with a neighbour's reference", "float", ADVANCED,
               "Cost weights (the lowest cost wins)",
               "For references further away from their part: if a neighbour is on the right but its reference is "
@@ -201,6 +215,7 @@ FIELDS: List[FieldSpec] = [
               "Small parts inside such a group whose references would fit on their own (the missing one of a 2×2 "
               "arrangement, say) come along, which looks tidier."),
     FieldSpec("group_max_gap", "Largest distance of a group (mm)", "float", ADVANCED, "If nothing fits",
+              "Also applies to the references of a row that are placed together.",
               rng=(1.0, 20.0, 0.5), digits=1),
     FieldSpec("push_away", "Push blocking references further away", "bool", ADVANCED, "If nothing fits",
               "For a reference that only other references block: the position with the fewest of them is chosen, "

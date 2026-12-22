@@ -26,6 +26,11 @@ from ..model import BoardModel, Obstacle, ObstacleKind, Part, Placement, Side
 from ..spatial import SpatialIndex
 
 
+NEAR_MARGIN = 0.6          # mm: another part this much further away than the own one no longer matters
+CROWD_GAP = 0.3            # mm: labels closer than this read as one text
+CROWD_SHARE = 0.4          # ... cost per such label, as a share of w_near
+
+
 @dataclass
 class Candidate:
     rect: Rect          # text bbox
@@ -45,6 +50,8 @@ class CollisionChecker:
         self.index = index
         self.ignored = cfg.ignored_kinds
         self._reach = max(cfg.max_clearance, 0.0) + 0.01
+        self._clearance = {k: None if k.value in self.ignored else cfg.clearance_for(k.value)
+                           for k in ObstacleKind}             # None: never blocks
         self.stats: Counter = Counter()          # rejection reasons, for reports
 
     def check(self, rect: Rect, side: Side) -> Optional[str]:
@@ -57,11 +64,9 @@ class CollisionChecker:
         for orect, ob in self.index.query(rect.inflate(self._reach)):
             if ob.side is not None and ob.side != side:
                 continue
-            kind = ob.kind.value
-            if kind in self.ignored:
-                continue
-            if rect.intersects(orect, self.cfg.clearance_for(kind)):
-                return kind
+            clearance = self._clearance[ob.kind]
+            if clearance is not None and rect.intersects(orect, clearance):
+                return ob.kind.value
         return None
 
     def is_free(self, rect: Rect, side: Side) -> bool:
@@ -92,6 +97,7 @@ class LegibilityChecker:
         self.index = index
         self.parts = {p.ref: p for p in board.parts}
         self.groups: Dict[str, frozenset] = {}      # ref -> refs whose labels were placed as one block
+        self.group_gap: Dict[str, float] = {}       # ref -> distance between its strip and the row
         # only parts whose label is (or will be) shown can be confused with
         # parts are measured by their courtyard minus the allowed intrusion,
         # i.e. roughly the body: brushing a neighbour's courtyard margin is
@@ -107,23 +113,44 @@ class LegibilityChecker:
         s = min(self.shrink, c.w / 2 - 0.01, c.h / 2 - 0.01)
         return c.inflate(-s) if s > 0 else c
 
-    def check(self, part: Part, rect: Rect, ignore: Optional[Set[str]] = None) -> Optional[str]:
+    def join(self, refs: Iterable[str], gap: Optional[float] = None) -> None:
+        """These labels are placed as one group (`gap`: see `check`)."""
+        members = frozenset(refs)
+        for r in members:
+            self.groups[r] = members
+            if gap is not None:
+                self.group_gap[r] = gap
+
+    def leave(self, ref: str) -> None:
+        """This label is placed on its own again."""
+        self.groups.pop(ref, None)
+        self.group_gap.pop(ref, None)
+
+    def check(self, part: Part, rect: Rect, ignore: Optional[Set[str]] = None,
+              group_gap: Optional[float] = None) -> Optional[str]:
         """`ignore`: parts that are not compared with (a group whose labels are
-        arranged like the parts, which are judged as a whole)."""
+        arranged like the parts, which are judged as a whole). `group_gap`: the
+        label is in a strip this far from its row; that distance counts, because
+        a strip is read as a whole."""
         if not self.enabled:
             return None
         mates = self.groups.get(part.ref)
         if mates:
             ignore = set(ignore or ()) | mates
-        return self._association(part, rect, ignore) or self._order(part, rect, ignore)
+        if group_gap is None:
+            group_gap = self.group_gap.get(part.ref)
+        return self._association(part, rect, ignore, group_gap) or self._order(part, rect, ignore)
 
-    def _association(self, part: Part, rect: Rect, ignore: Optional[Set[str]] = None) -> Optional[str]:
+    def _association(self, part: Part, rect: Rect, ignore: Optional[Set[str]] = None,
+                     group_gap: Optional[float] = None) -> Optional[str]:
         """Edge gap from the label to its own courtyard vs. to any other
         labelled part: a neighbour clearly closer means the label reads as
         the neighbour's."""
         # own part: its courtyard; neighbours: courtyard minus the allowed
         # intrusion (brushing a neighbour's courtyard margin is fine)
         g_own = rect.gap_to(part.courtyard)
+        if group_gap is not None:
+            g_own = min(g_own, group_gap)
         if g_own <= self.tol:
             return None
         for crt, other in self.part_index.query(rect.inflate(g_own)):
@@ -217,6 +244,35 @@ class PlacementContext:
                     total += w
         return total
 
+    def near_penalty(self, part: Part, rect: Rect, ignore: Optional[Set[str]] = None) -> float:
+        """Cost of a label that is legal but squeezed in: right against another
+        part it looks like that part's label, even if it touches its own part as
+        well, and lines of text with no space between them read as one. Counts
+        how much of the label faces the other part and how close that is compared
+        with the own part. `ignore`: members of the same strip."""
+        weight, leg = self.cfg.w_near, self.legibility
+        if weight <= 0 or leg is None:
+            return 0.0
+        g_own = min(rect.gap_to(part.courtyard), 1.0)
+        worst = 0.0
+        for body, other in leg.part_index.query(rect.inflate(g_own + NEAR_MARGIN)):
+            if other.ref == part.ref or other.side != part.side or (ignore and other.ref in ignore):
+                continue
+            close = 1.0 - max(0.0, rect.gap_to(body) - g_own) / NEAR_MARGIN
+            if close > 0:
+                facing = max(rect.x_overlap(body) / rect.w, rect.y_overlap(body) / rect.h, 0.0)
+                worst = max(worst, close * min(facing, 1.0))
+        crowd = 0
+        for other, ob in self.index.query(rect.inflate(CROWD_GAP)):
+            if (ob.kind == ObstacleKind.REF and ob.side == part.side and ob.owner != part.ref
+                    and not (ignore and ob.owner in ignore)):
+                if rect.w >= rect.h:                     # lines of text next to each other
+                    beside = rect.x_overlap(other) / min(rect.w, other.w)
+                else:
+                    beside = rect.y_overlap(other) / min(rect.h, other.h)
+                crowd += beside > 0.5
+        return weight * (worst + CROWD_SHARE * crowd)
+
     def check(self, part: Part, rect: Rect, ignore: Optional[Set[str]] = None) -> Optional[str]:
         """Collision check plus the legibility rules. None = spot is fine."""
         why = self.checker.check(rect, part.side)
@@ -225,7 +281,9 @@ class PlacementContext:
         return why
 
     def commit(self, part: Part, placement: Placement) -> None:
-        """Register an accepted placement as an obstacle for later parts."""
+        """Register an accepted placement as an obstacle for later parts. A part
+        has one label: an earlier position is taken out."""
+        self.uncommit(part)
         if placement.ok and placement.rect is not None:
             ob = Obstacle(placement.rect, ObstacleKind.REF, part.side, part.ref)
             self.handles[part.ref] = self.index.insert(placement.rect, ob)

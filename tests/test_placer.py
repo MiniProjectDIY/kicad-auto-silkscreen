@@ -355,15 +355,14 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 @pytest.mark.parametrize("legibility", [False, True])
 def test_real_board_c122_r149_labels_follow_part_order(legibility):
-    """Crop of the AFCI_X00 board: C122 sits above R149. Without the
-    legibility rules their labels came out swapped (C122's below R149)."""
+    """Crop of the AFCI_X00 board: C122 sits above R149. Their labels used to
+    come out swapped (C122's below R149) without the legibility rules."""
     m = BoardModel.from_json(FIXTURES / "c122_r149.json")
     res = run(m, PlacerConfig(avoid_vias=False, legibility=legibility, push_away=False, group_far=False, align_labels=False))
     pl = by_ref(res)
     c122, r149 = pl["C122"], pl["R149"]
     assert c122.ok and r149.ok
-    crossed = c122.rect.cy > r149.rect.cy
-    assert crossed is (not legibility)
+    assert c122.rect.cy < r149.rect.cy
     if legibility:
         assert res.violations == []
 
@@ -400,12 +399,12 @@ def test_misleading_old_spot_is_not_kept_and_does_not_push_neighbours():
 
 
 def test_real_board_tp3_moves_off_tp4_old_label():
-    """Crop of the AFCI_X00 board. TP4 is boxed in by R74, C38 and TP3, so it
-    keeps its old (misleading) label, which sat right where TP3's label went.
+    """Crop of the AFCI_X00 board. TP4 is boxed in by R74, C38 and TP3, so (without
+    the search further away) it keeps its old (misleading) label, which sat right where TP3's label went.
     TP3's label has to make way instead of printing on top of it."""
     m = BoardModel.from_json(FIXTURES / "tp3_tp4.json")
     sel = {p.uid for p in m.parts if p.ref in ("C38", "R74", "TP3", "TP4")}
-    res = run(m, PlacerConfig(gap=0.0, max_gap=5.0, avoid_vias=False, push_away=False, assoc_labelled_neighbour=False), sel)
+    res = run(m, PlacerConfig(gap=0.0, max_gap=5.0, avoid_vias=False, push_away=False, far_search=False, assoc_labelled_neighbour=False), sel)
     pl = by_ref(res)
     assert pl["TP4"].action == "keep_misleading"
     tp4_old = m.part_by_ref("TP4").text_rect
@@ -417,7 +416,7 @@ def test_real_board_tp3_moves_off_tp4_old_label():
 def test_unplaced_ref_reports_who_blocks_it(tmp_path):
     m = BoardModel.from_json(FIXTURES / "tp3_tp4.json")
     sel = {p.uid for p in m.parts if p.ref in ("C38", "R74", "TP3", "TP4")}
-    res = run(m, PlacerConfig(gap=0.0, max_gap=5.0, avoid_vias=False, push_away=False, assoc_labelled_neighbour=False), sel)
+    res = run(m, PlacerConfig(gap=0.0, max_gap=5.0, avoid_vias=False, push_away=False, far_search=False, assoc_labelled_neighbour=False), sel)
     tp4 = by_ref(res)["TP4"]
     owners = [b["owner"] for b in tp4.blockers]
     assert {"R74", "C38", "TP3"} <= set(owners[:5])               # the three neighbours
@@ -437,17 +436,18 @@ def test_unplaced_ref_reports_who_blocks_it(tmp_path):
 
 
 def test_push_away_moves_neighbour_labels_to_place_boxed_in_ref():
-    """TP4 is boxed in by the labels of R74, C38 and TP3. Pushing TP3's label
+    """TP4 is boxed in by the labels of R74, C38 and TP3. Pushing one of them
     out of the way places it; nothing is moved that wasn't part of the run."""
     m = BoardModel.from_json(FIXTURES / "tp3_tp4.json")
-    cfg = PlacerConfig(gap=0.0, max_gap=5.0, avoid_vias=False, assoc_labelled_neighbour=False)
+    cfg = PlacerConfig(gap=0.0, max_gap=5.0, avoid_vias=False, far_search=False, assoc_labelled_neighbour=False)
     sel = {p.uid for p in m.parts if p.ref in ("C38", "R74", "TP3", "TP4")}
-    off = run(make_copy(m), PlacerConfig(gap=0.0, max_gap=5.0, avoid_vias=False, push_away=False, assoc_labelled_neighbour=False), sel)
+    off = run(make_copy(m), PlacerConfig(gap=0.0, max_gap=5.0, avoid_vias=False, push_away=False, far_search=False, assoc_labelled_neighbour=False), sel)
     assert not by_ref(off)["TP4"].ok
     res = run(m, cfg, sel)
     pl = by_ref(res)
     assert all(p.ok for p in res.placements) and res.violations == []
-    assert pl["TP4"].direction.startswith("pushed") and pl["TP3"].direction.startswith("moved")
+    assert pl["TP4"].direction.startswith("pushed")
+    assert any(pl[r].direction.startswith("moved") for r in ("C38", "R74", "TP3"))
     # selecting only TP4: the others' labels are not part of the run and stay put
     m2 = BoardModel.from_json(FIXTURES / "tp3_tp4.json")
     only = run(m2, cfg, {m2.part_by_ref("TP4").uid})
@@ -666,7 +666,7 @@ GROUP_CFG = dict(far_search=True, push_away=False, relax_on_fail=False, order="r
 
 
 def test_unplaceable_cluster_gets_one_block_that_mirrors_the_parts_and_takes_the_middle_one_along():
-    off = by_ref(run(_boxed_cluster(), PlacerConfig(group_far=False, **GROUP_CFG)))
+    off = by_ref(run(_boxed_cluster(), PlacerConfig(group_far=False, place_rows=False, **GROUP_CFG)))
     assert not off["R1"].ok and not off["R2"].ok and not off["C1"].ok
     assert off["C2"].ok and off["C2"].direction == "right"          # fits on its own through the window
 
@@ -723,19 +723,20 @@ def test_real_board_r125_cluster_is_placed_as_one_block():
 
 def _row_of_three():
     """R1 R2 R3 stand side by side. R1 and R2 can only have their labels below
-    (above and left are blocked), R3 would rather go above. C1's label sits
-    under R3 and R3 cannot slide away from it."""
+    (above and left are blocked), R3 would rather go above (left and right are
+    blocked). C1's label sits under R3 and R3 cannot slide away from it."""
     from silk_placer.model import Obstacle, ObstacleKind
     b = Builder(60, 40)
     b.chip("C1", 25.0, 19.4, 0, "0603")
     for ref, x in (("R1", 20.0), ("R2", 22.0), ("R3", 24.0)):
         b.chip(ref, x, 15, 90, "0603")
-    for r in (Rect(14, 8, 23.2, 13.4), Rect(14, 13.0, 19.2, 22), Rect(22.55, 16.5, 23.0, 18.4)):
+    for r in (Rect(14, 8, 23.2, 13.4), Rect(14, 13.0, 19.2, 22), Rect(22.55, 16.5, 23.0, 18.4),
+              Rect(24.9, 8, 32, 16.2)):
         b.obs.append(Obstacle(r, ObstacleKind.SILK, Side.TOP, "X"))
     return b.build()
 
 
-ROW_CFG = dict(order="ref", far_search=False, push_away=False, relax_on_fail=False, legibility=False, w_relpos=0.0)
+ROW_CFG = dict(place_rows=False, order="ref", far_search=False, push_away=False, relax_on_fail=False, legibility=False, w_relpos=0.0)
 
 
 def test_label_goes_to_the_side_its_row_uses_and_moves_the_label_in_the_way():
@@ -751,6 +752,37 @@ def test_label_goes_to_the_side_its_row_uses_and_moves_the_label_in_the_way():
 def test_alignment_is_given_up_when_it_costs_too_much():
     res = run(_row_of_three(), PlacerConfig(align_extra_cost=0.1, **ROW_CFG))
     assert by_ref(res)["R3"].rect.cy < 15
+
+
+def test_every_label_is_in_the_index_once_after_each_step(monkeypatch):
+    """Aligning a label used to leave its old position behind as an obstacle;
+    later on the label seemed to be in conflict with itself and was taken up."""
+    from silk_placer import engine
+    from silk_placer.model import ObstacleKind
+    steps = []
+
+    def checked(name):
+        step = getattr(engine, name)
+
+        def wrapper(ctx, *args, **kw):
+            out = step(ctx, *args, **kw)
+            refs = {pl.ref for pl in out}
+            everything = Rect(-1e4, -1e4, 1e4, 1e4)
+            found = sorted((ob.owner, r.to_list()) for r, ob in ctx.index.query(everything)
+                           if ob.kind == ObstacleKind.REF and ob.owner in refs)
+            assert found == sorted((pl.ref, pl.rect.to_list()) for pl in out if pl.ok), name
+            steps.append(name)
+            return out
+        monkeypatch.setattr(engine, name, wrapper)
+
+    names = ("local_repair", "group_far", "far_search", "push_away", "relaxed_pass", "align_labels",
+             "refine_relative_positions")
+    for name in names:
+        checked(name)
+    for kw in (dict(ROW_CFG), dict(ROW_CFG, align_extra_cost=0.1)):          # aligned / given up
+        run(_row_of_three(), PlacerConfig(**kw))
+    run(BoardModel.from_json(FIXTURES / "group_r125.json"), PlacerConfig(avoid_vias=False, place_rows=False))
+    assert set(steps) >= {"align_labels", "refine_relative_positions", "far_search"}
 
 
 def test_alignment_leaves_a_whole_board_valid():

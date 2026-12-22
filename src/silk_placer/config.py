@@ -58,6 +58,7 @@ class PlacerConfig:
     assoc_tolerance: float = 0.05       # mm slack for the "nearest part" rule
     assoc_labelled_neighbour: bool = True   # a neighbour with its own label right at it doesn't claim
                                             # labels that are nearer to it than to their own part
+    place_rows: bool = True             # rows / columns of parts: labels as one strip (see rows.py)
     local_repair: bool = True           # nudge nearby labels to make room for unplaced ones
     group_far: bool = True              # unplaced parts that sit together: one free area, arranged like the parts
     group_companions: bool = True       # ... a placed part in the middle of such a group comes along
@@ -74,7 +75,7 @@ class PlacerConfig:
     orientation: str = "follow"         # "follow" | "auto" | "horizontal" | "keep"
     rotate_directions: bool = True      # follow: vertical parts turn the direction priority
     follow_fallback: bool = False       # follow: if nothing fits, also try the other text direction
-    square_ratio: float = 1.3           # follow: parts with courtyard aspect < this may use either direction
+    square_ratio: float = 1.3           # follow: courtyard aspect < this = square, horizontal text preferred
     vertical_angle: float = 90.0        # angle used for vertical text (reads bottom→top)
 
     # --- cost weights (lower is better) -------------------------------------
@@ -82,6 +83,8 @@ class PlacerConfig:
     w_gap: float = 1.5                  # per mm beyond `gap`
     w_slide: float = 0.8                # per mm of sliding
     w_vertical: float = 0.6             # "auto" orientation: penalty for vertical text
+    w_square_vertical: float = 4.0      # follow: vertical text on a square part
+    w_near: float = 2.0                 # label squeezed against another part (see near_penalty)
     w_relpos: float = 2.0               # per inversion against a neighbour's label (see relpos_*)
     relpos_radius: float = 8.0          # neighbours within this distance (part to part, mm) count
     relpos_min_gap: float = 0.5         # labels this close to their part skip the comparison
@@ -89,8 +92,8 @@ class PlacerConfig:
     refine_extra_gap: float = 1.0       # refinement may move a label at most this much further out
     protect_footprints: bool = True     # don't write footprints that KiCad would alter beyond the reference
     refine_relpos: bool = True          # after placing, let far labels re-pick given their neighbours
-    relpos_window: float = 3.0          # also consider candidates up to this much costlier
-    relpos_candidates: int = 12         # ... but at most this many valid ones
+    relpos_window: float = 3.0          # compare the free spots up to this much costlier than the first
+    relpos_candidates: int = 80         # ... but at most this many
 
     # --- obstacles -----------------------------------------------------------
     clearance: Dict[str, float] = field(default_factory=_default_clearance)
@@ -131,6 +134,12 @@ class PlacerConfig:
     # ------------------------------------------------------------------------
     def clearance_for(self, kind: str) -> float:
         return float(self.clearance.get(kind, 0.0))
+
+    @property
+    def own_overlap(self) -> float:
+        """How far a label may reach into the courtyard of its own part: as far
+        as into any other (pads and silkscreen are checked separately)."""
+        return max(0.0, -self.clearance_for("courtyard"))
 
     @property
     def ignored_kinds(self) -> set:

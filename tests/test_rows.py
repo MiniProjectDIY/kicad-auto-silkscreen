@@ -1,0 +1,286 @@
+"""Rows placed as strips, text direction by body shape, and the cost of squeezed positions."""
+
+from __future__ import annotations
+
+import random
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from silk_placer import PlacerConfig, run  # noqa: E402
+from silk_placer.geometry import Rect, is_vertical  # noqa: E402
+from silk_placer.model import BoardModel, Obstacle, ObstacleKind, Side  # noqa: E402
+from silk_placer.rows import find_rows, spread  # noqa: E402
+from silk_placer.spatial import GridIndex  # noqa: E402
+from silk_placer.strategies import CollisionChecker, LegibilityChecker, PlacementContext  # noqa: E402
+from silk_placer.strategies.rule_based import RingCandidateGenerator, body_shape, gap_cost  # noqa: E402
+from synth_board import Builder, make_board  # noqa: E402
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+# the settings the boards of the fixtures are used with
+TIGHT = dict(directions=["top", "left", "right", "bottom", "top_left", "top_right", "bottom_left", "bottom_right"],
+             gap=0.0, max_gap=5.0, far_max_gap=5.0, max_slide=5.0, avoid_vias=False,
+             clearance={"pad": 0.0, "silk": 0.0, "ref": 0.0, "mask": 0.0})
+
+
+def by_ref(result):
+    return {p.ref: p for p in result.placements}
+
+
+def block(b, *rects):
+    for r in rects:
+        b.obs.append(Obstacle(r, ObstacleKind.SILK, Side.TOP, "X"))
+
+
+def add_part(b, ref, x, y, w, h, rot=0):
+    """A part with a w × h courtyard, whatever its rotation."""
+    b._part(ref, Side.TOP, (x, y), rot, Rect.from_center(x, y, w, h), [Rect.from_center(x, y, w * 0.6, h * 0.6)])
+
+
+def placement_context(model, cfg):
+    index = GridIndex()
+    for ob in model.obstacles:
+        index.insert(ob.rect, ob)
+    return PlacementContext(model, cfg, index, CollisionChecker(model, cfg, index),
+                            legibility=LegibilityChecker(model, cfg, index))
+
+
+# ---------------------------------------------------------------------------
+# Text direction
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("rot", [0, 90, 180, -90])
+def test_text_follows_the_shape_of_the_body_not_the_rotation(rot):
+    """Many footprints are drawn upright, so the rotation says nothing."""
+    b = Builder(60, 30)
+    add_part(b, "R1", 10, 15, 1.5, 3.0, rot)
+    add_part(b, "R2", 25, 15, 3.0, 1.5, rot)
+    add_part(b, "U1", 45, 15, 3.4, 3.05, rot)
+    m = b.build()
+    assert [body_shape(p, 1.3) for p in m.parts] == ["tall", "wide", "square"]
+    pl = by_ref(run(m, PlacerConfig()))
+    assert is_vertical(pl["R1"].angle) and pl["R1"].direction == "left"     # along the long side
+    assert not is_vertical(pl["R2"].angle) and pl["R2"].direction == "top"
+    assert not is_vertical(pl["U1"].angle) and pl["U1"].direction == "top"
+
+
+def test_square_part_turns_its_text_only_when_horizontal_costs_much_more():
+    def board():
+        b = Builder(40, 40)
+        add_part(b, "U1", 20, 20, 3.4, 3.05, -90)
+        # above, below and right of U1 closed; left of it a slot for vertical text
+        block(b, Rect(10, 10, 30, 18.4), Rect(10, 21.6, 30, 30), Rect(21.8, 18.4, 30, 21.6), Rect(10, 18.4, 17.1, 21.6))
+        return b.build()
+
+    pl = by_ref(run(board(), PlacerConfig(far_search=False, relax_on_fail=False)))["U1"]
+    assert pl.ok and is_vertical(pl.angle)                       # nothing else fits
+    pl = by_ref(run(board(), PlacerConfig(far_search=False, relax_on_fail=False, orientation="horizontal")))["U1"]
+    assert not pl.ok
+
+
+# ---------------------------------------------------------------------------
+# Finding rows
+# ---------------------------------------------------------------------------
+
+def test_find_rows_takes_similar_parts_side_by_side_in_order():
+    b = Builder(80, 40)
+    for ref, x in (("R3", 14.0), ("R1", 10.0), ("R2", 12.0), ("R9", 20.0)):   # R9 is too far away
+        b.chip(ref, x, 10, 90, "0603")
+    b.chip("C1", 16.0, 10, 0, "0603")                                         # lies across
+    b.chip("C5", 16.0, 13, 0, "0603", side=Side.BOTTOM)
+    for ref, y in (("C2", 20.0), ("C3", 21.8)):                               # stacked
+        b.chip(ref, 40, y, 0, "0603")
+    add_part(b, "U1", 40, 24.5, 3.0, 3.0)                                     # square: never in a row
+    assert find_rows(b.build().parts, 1.3) == [("x", ["R1", "R2", "R3"]), ("y", ["C2", "C3"])]
+
+
+def test_spread_keeps_order_and_distance_and_moves_as_little_as_possible():
+    assert spread([0.0, 5.0, 10.0], [1.0, 1.0]) == [0.0, 5.0, 10.0]           # room enough: nothing moves
+    assert spread([0.0, 1.0, 2.0], [2.0, 2.0]) == pytest.approx([-1.0, 1.0, 3.0])
+    assert spread([0.0, 0.5, 9.0], [2.0, 2.0]) == pytest.approx([-0.75, 1.25, 9.0])
+
+
+# ---------------------------------------------------------------------------
+# The three kinds of strips
+# ---------------------------------------------------------------------------
+
+def test_labels_of_a_row_are_in_line_on_one_side():
+    b = Builder(60, 40)
+    refs = [f"R{i}" for i in range(1, 7)]
+    for i, ref in enumerate(refs):
+        b.chip(ref, 20 + 1.8 * i, 20, 90, "0603")
+    block(b, Rect(21.4, 17.2, 27.6, 18.6))            # no room above R2 to R5
+    res = run(b.build(), PlacerConfig())
+    pl = by_ref(res)
+    assert res.violations == [] and not res.failed
+    assert {pl[r].direction for r in refs} == {"row bottom"} and pl["R1"].group == tuple(refs)
+    assert len({round(pl[r].rect.cy, 6) for r in refs}) == 1 and all(is_vertical(pl[r].angle) for r in refs)
+    xs = [pl[r].rect.cx for r in refs]
+    assert xs == sorted(xs)
+
+    off = by_ref(run(b.build(), PlacerConfig(place_rows=False, align_labels=False)))
+    assert not any(p.group for p in off.values())
+    assert len({pl.direction for pl in off.values()}) > 1                     # one by one: not all below
+
+
+def _pair_with_closed_sides():
+    """R93 R95 side by side with no room above, below and to the right, like
+    between two ICs. Left of them it is free."""
+    b = Builder(50, 30)
+    b.chip("R93", 25.0, 15, 0, "0603")
+    b.chip("R95", 28.2, 15, 0, "0603")
+    block(b, Rect(23.4, 8, 40, 14.2), Rect(23.4, 15.8, 40, 22), Rect(29.8, 14.2, 40, 15.8))
+    return b
+
+
+def test_row_without_room_beside_it_goes_beyond_its_end_in_order():
+    m = _pair_with_closed_sides().build()
+    res = run(m, PlacerConfig())
+    pl = by_ref(res)
+    assert res.violations == [] and not res.failed
+    assert pl["R93"].direction == pl["R95"].direction == "row end left"
+    assert pl["R93"].rect.x1 < pl["R95"].rect.x0 and pl["R95"].rect.x1 <= m.part_by_ref("R93").courtyard.x0 + 0.25
+    assert pl["R93"].rect.cy == pytest.approx(pl["R95"].rect.cy)
+
+
+def test_row_that_is_closed_in_goes_to_a_free_area_together():
+    b = _pair_with_closed_sides()
+    block(b, Rect(20.0, 8, 23.3, 22))                 # the left end as well
+    m = b.build()
+    res = run(m, PlacerConfig(group_far=False))
+    pl = by_ref(res)
+    assert res.violations == [] and not res.failed
+    assert pl["R93"].direction == pl["R95"].direction == "row away left"
+    assert pl["R93"].rect.cy == pytest.approx(pl["R95"].rect.cy) and pl["R93"].rect.x1 < pl["R95"].rect.x0
+    assert 0 < pl["R93"].group_gap <= PlacerConfig().group_max_gap
+    # ... but not further than allowed
+    res = run(b.build(), PlacerConfig(group_far=False, far_search=False, group_max_gap=2.0))
+    assert not any(p.group for p in res.placements) and res.violations == []
+
+
+def test_real_board_r93_r95_and_the_ics_around_them():
+    """Crop of the AFCI_X00 board. R93 and R95 lie between U41 and U42 with no
+    room beside them. By hand, their labels went left, one after the other,
+    and those of the SOT-23-6 parts were set horizontally."""
+    m = BoardModel.from_json(FIXTURES / "row_r93_r95.json")
+    res = run(m, PlacerConfig(**TIGHT))
+    pl = by_ref(res)
+    assert res.violations == [] and not res.failed
+    assert pl["R93"].direction == pl["R95"].direction == "row end left"
+    for ref in ("R93", "R95", "U41", "U42"):
+        by_hand = m.part_by_ref(ref).text_rect
+        assert not is_vertical(pl[ref].angle)
+        assert abs(pl[ref].rect.cx - by_hand.cx) < 1 and abs(pl[ref].rect.cy - by_hand.cy) < 1, ref
+
+
+def test_rows_are_left_alone_when_only_problems_are_to_be_fixed():
+    m = make_board()
+    first = by_ref(run(m, PlacerConfig(place_rows=False)))
+    for p in m.parts:
+        p.text_rect, p.text_angle = first[p.ref].rect, first[p.ref].angle
+    res = run(m, PlacerConfig(align_labels=False, strategy_options={"keep_existing_if_valid": True}))
+    assert res.violations == [] and not any(p.group for p in res.placements)
+    assert all(p.rect == first[p.ref].rect for p in res.placements)
+
+
+@pytest.mark.parametrize("name, kw", [
+    (name, kw) for names, kw in ((("c122_r149", "group_r125", "row_r93_r95", "tp3_tp4"), {}),
+                                 (("c122_r149", "group_r125", "row_r93_r95", "tp3_tp4"), TIGHT),
+                                 (("c122_r149", "row_r93_r95"), dict(TIGHT, order="constrained")),
+                                 (("group_r125", "tp3_tp4"), dict(orientation="auto"))) for name in names])
+def test_real_boards_stay_valid(name, kw):
+    res = run(BoardModel.from_json(FIXTURES / f"{name}.json"), PlacerConfig(**kw))
+    assert res.violations == []
+
+
+# ---------------------------------------------------------------------------
+# Costs
+# ---------------------------------------------------------------------------
+
+def test_near_penalty_counts_parts_and_text_right_next_to_a_label():
+    b = Builder(40, 30)
+    b.chip("R1", 10, 15, 0, "0603")
+    b.chip("R2", 10, 12.2, 0, "0603")
+    m = b.build()
+    cfg = PlacerConfig()
+    ctx = placement_context(m, cfg)
+    r1 = m.part_by_ref("R1")
+    between = Rect.from_center(10, r1.courtyard.y0 - 0.15 - 0.475, 1.6, 0.95)     # fits, but between R1 and R2
+    below = Rect.from_center(10, r1.courtyard.y1 + 0.15 + 0.475, 1.6, 0.95)
+    assert ctx.check(r1, between) is None and ctx.check(r1, below) is None
+    assert ctx.near_penalty(r1, between) > 0.5 and ctx.near_penalty(r1, below) == 0.0
+    assert ctx.near_penalty(r1, between, {"R2"}) == 0.0                           # members of the same strip
+    line = Rect.from_center(10, below.cy + 1.1, 1.6, 0.95)                        # another label right below it
+    ctx.index.insert(line, Obstacle(line, ObstacleKind.REF, Side.TOP, "R9"))
+    assert ctx.near_penalty(r1, below) == pytest.approx(0.4 * cfg.w_near)
+    cfg.w_near = 0.0
+    assert ctx.near_penalty(r1, between) == 0.0
+
+
+def test_label_prefers_the_side_away_from_another_part():
+    def label(**kw):
+        b = Builder(40, 30)
+        b.chip("R1", 10, 15, 0, "0603")
+        add_part(b, "U1", 10, 10.8, 5, 5.2)           # its label just fits between U1 and R1
+        return by_ref(run(b.build(), PlacerConfig(directions=["top", "bottom"], **kw)))["R1"]
+    assert label(w_near=0.0).direction == "top"
+    assert label(w_near=4.0).direction == "bottom"
+
+
+def test_label_reaches_into_its_own_courtyard_only_where_space_is_tight():
+    def label(**kw):
+        b = Builder(40, 30)
+        b.chip("R1", 10, 15, 0, "0603")               # courtyard starts at y = 14.27
+        if kw:
+            block(b, Rect(2, 5, 18, 13.0))            # leaves 1.27 mm, 1.1 mm are needed (0.95 + 0.15 to silkscreen)
+        m = b.build()
+        pl = by_ref(run(m, PlacerConfig(directions=["top"], far_search=False, relax_on_fail=False, max_slide=0.0, **kw)))["R1"]
+        return pl, pl.ok and m.part_by_ref("R1").courtyard.y0 - pl.rect.y1
+    assert label()[1] == pytest.approx(0.15)          # room enough: the usual distance
+    assert label(gap=0.3)[1] == pytest.approx(0.15)   # closer than intended rather than not at all
+    pl, gap = label(gap=0.0, clearance={"silk": 0.4})
+    assert pl.ok and -0.25 <= gap < 0
+    assert not label(gap=0.0, clearance={"silk": 0.4, "courtyard": 0.0})[0].ok    # not allowed there
+
+
+def test_candidates_in_order_are_the_same_as_all_of_them_sorted():
+    m = make_board()
+    gen = RingCandidateGenerator(PlacerConfig())
+    for ref in ("U1", "R10", "D1"):
+        part = m.part_by_ref(ref)
+        every = sorted((round(c.cost, 9), c.direction, c.rect.to_list()) for c in gen.generate(part))
+        ordered = [c for c in gen.in_order(part)]
+        assert [c.cost for c in ordered] == sorted(c.cost for c in ordered)
+        assert sorted((round(c.cost, 9), c.direction, c.rect.to_list()) for c in ordered) == every
+        limited = list(gen.in_order(part, 2.0))
+        assert limited and len(limited) == sum(c.cost <= 2.0 for c in ordered)
+
+
+def test_gap_cost_is_lowest_at_the_intended_distance():
+    cfg = PlacerConfig()
+    costs = {g: gap_cost(cfg, g) for g in (-0.1, 0.05, cfg.gap, 0.4, 0.9)}
+    assert costs[cfg.gap] == 0.0 and costs[0.05] < costs[-0.1] and costs[0.4] < costs[0.9]
+    assert min(v for g, v in costs.items() if g != cfg.gap) > 0
+
+
+def test_grid_index_finds_the_same_as_a_plain_search():
+    rnd = random.Random(7)
+    def some_rect():
+        big = rnd.random() < 0.05
+        return Rect.from_center(rnd.uniform(-20, 60), rnd.uniform(-20, 60),
+                                rnd.uniform(0.1, 200 if big else 6), rnd.uniform(0.1, 200 if big else 6))
+    index, items = GridIndex(), {}
+    for i in range(300):
+        r = some_rect()
+        items[index.insert(r, i)] = (r, i)
+    for h in rnd.sample(sorted(items), 100):
+        index.remove(h)
+        del items[h]
+    for _ in range(300):
+        q = some_rect()
+        assert sorted(i for _, i in index.query(q)) == sorted(i for r, i in items.values() if r.intersects(q))

@@ -8,7 +8,7 @@ few thousand items. Swap in an R-tree later without touching the strategies.
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Iterator, List, Protocol, Tuple
+from typing import Any, Dict, List, Protocol, Tuple
 
 from .geometry import Rect
 
@@ -16,7 +16,7 @@ from .geometry import Rect
 class SpatialIndex(Protocol):
     def insert(self, rect: Rect, item: Any) -> int: ...
     def remove(self, handle: int) -> None: ...
-    def query(self, rect: Rect) -> Iterator[Tuple[Rect, Any]]: ...
+    def query(self, rect: Rect) -> List[Tuple[Rect, Any]]: ...
 
 
 class GridIndex:
@@ -27,7 +27,7 @@ class GridIndex:
     def __init__(self, cell: float = 2.0, max_cells: int = 4096):
         self.cell = cell
         self.max_cells = max_cells
-        self._cells: Dict[Tuple[int, int], List[int]] = {}
+        self._cells: Dict[Tuple[int, int], Dict[int, tuple]] = {}
         self._items: Dict[int, Tuple[Rect, Any]] = {}
         self._big: List[int] = []
         self._next = 0
@@ -54,8 +54,9 @@ class GridIndex:
         if self._is_big(rect):
             self._big.append(h)
         else:
+            entry = (rect.x0, rect.y0, rect.x1, rect.y1, (rect, item))
             for k in self._keys(rect):
-                self._cells.setdefault(k, []).append(h)
+                self._cells.setdefault(k, {})[h] = entry
         return h
 
     def remove(self, handle: int) -> None:
@@ -66,29 +67,29 @@ class GridIndex:
             self._big.remove(handle)
             return
         for k in self._keys(entry[0]):
-            lst = self._cells.get(k)
-            if lst and handle in lst:
-                lst.remove(handle)
+            self._cells.get(k, {}).pop(handle, None)
 
-    def query(self, rect: Rect) -> Iterator[Tuple[Rect, Any]]:
-        seen = set()
-        candidates = [] if self._is_big(rect) else None
-        if candidates is None:
-            for k in self._keys(rect):
-                for h in self._cells.get(k, ()):
-                    if h not in seen:
-                        seen.add(h)
-                        r, item = self._items[h]
-                        if r.intersects(rect):
-                            yield r, item
-        else:  # huge query rectangle: just scan everything
-            for h, (r, item) in self._items.items():
-                if h not in self._big and r.intersects(rect):
-                    yield r, item
+    def query(self, rect: Rect) -> List[Tuple[Rect, Any]]:
+        """Items that overlap `rect`. Called millions of times in a run, hence
+        the plain comparisons (the same test as Rect.intersects)."""
+        if self._is_big(rect):  # huge query rectangle: just scan everything
+            return [(r, item) for r, item in self._items.values() if r.intersects(rect)]
+        eps = 1e-9
+        x0, y0, x1, y1 = rect.x0 + eps, rect.y0 + eps, rect.x1 - eps, rect.y1 - eps
+        i0, i1, j0, j1 = self._span(rect)
+        found: Dict[int, Tuple[Rect, Any]] = {}
+        for i in range(i0, i1 + 1):
+            for j in range(j0, j1 + 1):
+                cell = self._cells.get((i, j))
+                if cell:
+                    for h, (a0, b0, a1, b1, hit) in cell.items():
+                        if a0 < x1 and x0 < a1 and b0 < y1 and y0 < b1:
+                            found[h] = hit
+        out = list(found.values())
         for h in self._big:
-            r, item = self._items[h]
-            if r.intersects(rect):
-                yield r, item
+            if self._items[h][0].intersects(rect):
+                out.append(self._items[h])
+        return out
 
     @property
     def big_count(self) -> int:

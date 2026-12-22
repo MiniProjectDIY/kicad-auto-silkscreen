@@ -7,7 +7,8 @@ For each part, in the order chosen by the engine:
        × gap rings (gap, gap+step, … max_gap)
        × slide along the edge (0, ±step, ±2·step, …)
   2. score each candidate with a weighted cost
-  3. take the cheapest candidate that passes the collision check
+  3. of those that pass the checks, take the cheapest, counting what is around
+     it as well (`near_penalty`, `relative_position_penalty`)
   4. commit it so later parts treat it as an obstacle
 
 Nothing is ever moved twice, so the result depends on part order. A future
@@ -47,12 +48,16 @@ TRANSPOSE: Dict[str, str] = {
 
 
 LAST_RESORT = 1000.0
+TIGHT_COST = 0.3           # label reaches into its own part's courtyard
+TIGHT_STEP = 0.05          # mm
+OPPOSITE_COST = 0.5        # the other one of two equally good sides, see direction_costs
+COST_BANDS = (1.5, 4.0, 8.0)
 
 
 def is_squarish(part: Part, ratio: float) -> bool:
-    """Round or square parts (test points, some ICs, buttons): their rotation
-    says nothing about how the label should read, so both text directions
-    are fair. ratio <= 1 disables this."""
+    """Round or square parts (test points, SOT-23-6, many ICs, buttons): their
+    rotation says nothing about how the label should read, so horizontal text
+    is preferred and vertical text allowed. ratio <= 1 disables this."""
     c = part.courtyard
     if ratio <= 1.0 or c.w <= 0 or c.h <= 0:
         return False
@@ -63,6 +68,25 @@ def part_is_vertical(part: Part) -> bool:
     """Footprint rotated by about 90° or 270° (nearest quarter turn)."""
     q = round(norm_angle(part.orientation) / 90.0) % 4
     return q in (1, 3)
+
+
+def body_shape(part: Part, ratio: float) -> str:
+    """"square", "tall" or "wide". It is the shape of the courtyard that counts,
+    not the rotation: many footprints are drawn upright to begin with."""
+    if is_squarish(part, ratio):
+        return "square"
+    c = part.courtyard
+    if abs(c.h - c.w) < 1e-6:
+        return "tall" if part_is_vertical(part) else "wide"
+    return "tall" if c.h > c.w else "wide"
+
+
+def gap_cost(cfg: PlacerConfig, gap: float) -> float:
+    """Cost of a label `gap` mm from the courtyard (less than cfg.gap: closer
+    than intended, down to reaching into the courtyard)."""
+    if gap >= cfg.gap:
+        return cfg.w_gap * (gap - cfg.gap)
+    return TIGHT_COST + cfg.w_gap * (cfg.gap - gap)
 
 
 def _steps(start: float, stop: float, step: float) -> List[float]:
@@ -100,39 +124,77 @@ class RingCandidateGenerator:
         if cfg.orientation == "keep":
             return [norm_angle(part.text_angle)]
         if cfg.orientation == "follow":
-            main, other = (vert, 0.0) if part_is_vertical(part) else (0.0, vert)
-            if cfg.follow_fallback or is_squarish(part, cfg.square_ratio):
+            shape = body_shape(part, cfg.square_ratio)
+            main, other = (vert, 0.0) if shape == "tall" else (0.0, vert)
+            if cfg.follow_fallback or shape == "square":
                 return [main, other]
             return [main]
         return [0.0, vert]
 
-    def angle_penalty(self) -> float:
+    def angle_penalty(self, part: Part) -> float:
         """Extra cost of every angle after the first one.
 
         follow: the other direction is only a last resort (when enabled), tried
-        after every candidate in the part's own direction.  auto: horizontal is
-        preferred by `w_vertical`."""
-        return LAST_RESORT if self.cfg.orientation == "follow" else self.cfg.w_vertical
+        after every candidate in the part's own direction; square parts may turn
+        their label for `w_square_vertical`.  auto: horizontal is preferred by
+        `w_vertical`."""
+        if self.cfg.orientation != "follow":
+            return self.cfg.w_vertical
+        square = body_shape(part, self.cfg.square_ratio) == "square"
+        return self.cfg.w_square_vertical if square else LAST_RESORT
 
     def directions_for(self, part: Part) -> List[str]:
-        """Direction priority. With orientation "follow", a vertically placed
+        """Direction priority. With orientation "follow", an upright (tall)
         part uses the priority list turned by 90° (top→left, left→top,
         right→bottom, bottom→right), so its label goes along its long side."""
         cfg = self.cfg
-        if cfg.orientation == "follow" and cfg.rotate_directions and part_is_vertical(part):
+        if cfg.orientation == "follow" and cfg.rotate_directions and body_shape(part, cfg.square_ratio) == "tall":
             return [TRANSPOSE[d] for d in cfg.directions]
         return list(cfg.directions)
 
-    def generate(self, part: Part) -> Iterator[Candidate]:
+    def direction_costs(self, part: Part) -> Dict[str, float]:
+        """Cost of each direction, in ranks of the priority list. With "follow",
+        two sides are nearly as good as each other: left and right of a tall part
+        (vertical text along its long side), above and below a square one."""
+        cost = {d: float(rank) for rank, d in enumerate(self.directions_for(part))}
+        shape = body_shape(part, self.cfg.square_ratio)
+        pair = ()
+        if self.cfg.orientation == "follow":
+            if shape == "square":
+                pair = ("top", "bottom")
+            elif shape == "tall" and self.cfg.rotate_directions:
+                pair = ("left", "right")
+        if pair and all(d in cost for d in pair):
+            better = min(cost[d] for d in pair)
+            for d in pair:
+                cost[d] = min(cost[d], better + OPPOSITE_COST)
+        return cost
+
+    def in_order(self, part: Part, limit: float = float("inf")) -> Iterator[Candidate]:
+        """Candidates from cheap to expensive, up to cost `limit`. Generated in
+        bands: a search usually ends early, and most candidates are far away."""
+        above = -1.0
+        for upto in COST_BANDS + (float("inf"),):
+            upto = min(upto, limit)
+            yield from sorted(self.generate(part, above, upto), key=lambda c: c.cost)
+            if upto >= limit:
+                return
+            above = upto
+
+    def generate(self, part: Part, above: float = -1.0, upto: float = float("inf")) -> Iterator[Candidate]:
+        """Candidates with above < cost <= upto, in no particular order."""
         cfg = self.cfg
         C = part.courtyard
         # fine steps close to the part (narrow slots between the part's own
         # silkscreen and a neighbour), coarse steps further out
         gaps = sorted(set(_steps(cfg.gap, min(cfg.gap + cfg.fine_range, cfg.max_gap), cfg.fine_step)
-                          + _steps(cfg.gap, cfg.max_gap, cfg.gap_step)))
+                          + _steps(cfg.gap, cfg.max_gap, cfg.gap_step)
+                          # ... and a little into the part's own courtyard, for tight places
+                          + [round(cfg.gap - TIGHT_STEP * k, 6)
+                             for k in range(1, int(cfg.own_overlap / TIGHT_STEP + 1e-6) + 1)]))
         angles = self.angles_for(part)
-        penalty = self.angle_penalty()
-        for rank, dname in enumerate(self.directions_for(part)):
+        penalty = self.angle_penalty(part)
+        for dname, rank in self.direction_costs(part).items():
             nx, ny = DIRECTIONS[dname]
             for angle in angles:
                 tw, th = part.text_size_at(angle)
@@ -144,13 +206,15 @@ class RingCandidateGenerator:
                 else:            # corners: no sliding
                     slides = [0.0]
                 for g in gaps:
+                    fixed = cfg.w_direction * rank + gap_cost(cfg, g) + (penalty if vertical else 0.0)
+                    if fixed > upto:
+                        continue
                     for s in slides:
+                        cost = fixed + cfg.w_slide * abs(s)
+                        if not above < cost <= upto:
+                            continue
                         cx = C.cx + nx * (C.w / 2 + g + tw / 2) + (s if nx == 0 else 0.0)
                         cy = C.cy + ny * (C.h / 2 + g + th / 2) + (s if ny == 0 and nx != 0 else 0.0)
-                        cost = (cfg.w_direction * rank
-                                + cfg.w_gap * (g - cfg.gap)
-                                + cfg.w_slide * abs(s)
-                                + (penalty if vertical else 0.0))
                         yield Candidate(Rect.from_center(cx, cy, tw, th), angle, dname, g, s, cost)
 
 
@@ -185,7 +249,8 @@ class RuleBasedStrategy(PlacementStrategy):
                 log.info("  %d/%d parts (%.1fs)", i, len(parts), time.perf_counter() - t_start)
         return results
 
-    def place_one(self, ctx: PlacementContext, part: Part) -> Placement:
+    def place_one(self, ctx: PlacementContext, part: Part, limit: float = float("inf")) -> Placement:
+        """`limit`: don't look at candidates that cost more."""
         if self.keep_existing and part.text_rect is not None:
             if ctx.check(part, part.text_rect) is None:
                 anchor = part.anchor_for_center(part.text_rect.cx, part.text_rect.cy, part.text_angle)
@@ -196,21 +261,20 @@ class RuleBasedStrategy(PlacementStrategy):
         best = None                      # (total cost, candidate)
         first_cost = None
         n_found = 0
-        for c in sorted(self.generator.generate(part), key=lambda c: c.cost):
-            if best is not None and (c.cost > first_cost + self.cfg.relpos_window
+        for c in self.generator.in_order(part, limit):
+            if best is not None and (c.cost >= best[0] or c.cost > first_cost + self.cfg.relpos_window
                                      or n_found >= self.cfg.relpos_candidates):
-                break
+                break                                    # penalties only add to the cost
             why = ctx.check(part, c.rect)
             if why is not None:
                 reasons[why] += 1
                 continue
             if first_cost is None:
                 first_cost = c.cost
-                if c.rect.gap_to(part.courtyard) <= self.cfg.relpos_min_gap or self.cfg.w_relpos <= 0:
-                    best = (c.cost, c)                   # right next to its part: nothing to compare
-                    break
             n_found += 1
-            total = c.cost + self.cfg.w_relpos * ctx.relative_position_penalty(part, c.rect)
+            total = c.cost + ctx.near_penalty(part, c.rect)
+            if self.cfg.w_relpos > 0 and c.rect.gap_to(part.courtyard) > self.cfg.relpos_min_gap:
+                total += self.cfg.w_relpos * ctx.relative_position_penalty(part, c.rect)
             if best is None or total < best[0]:
                 best = (total, c)
         if best is not None:

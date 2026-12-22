@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import copy
+import itertools
 import logging
 import math
 import time
@@ -22,6 +23,7 @@ from .geometry import Rect
 from .i18n import N_, tr
 from .model import BoardModel, Obstacle, ObstacleKind, Part, Placement, Side
 from . import progress
+from .rows import place_rows
 from .spatial import GridIndex
 from .strategies import CollisionChecker, LegibilityChecker, PlacementContext, get_strategy
 
@@ -185,7 +187,8 @@ def local_repair(ctx: PlacementContext, strategy, parts: Dict[str, Part],
     were placed in this run, let the failed part choose first, then place the
     neighbours again. Kept only if the failed part and every neighbour end up
     placed; otherwise everything goes back as it was. This is how a neighbour
-    gets nudged (e.g. TP3's label moving down) to make room."""
+    gets nudged (e.g. TP3's label moving down) to make room. Labels in strips
+    and groups stay where they are, here and in the passes below."""
     by_ref = {pl.ref: pl for pl in placements}
     fixed_up = 0
     todo = [pl for pl in placements if not pl.ok]
@@ -196,7 +199,7 @@ def local_repair(ctx: PlacementContext, strategy, parts: Dict[str, Part],
         part = parts[pl.ref]
         zone = part.courtyard.inflate(REPAIR_RADIUS)
         neighbours = [q.ref for q in by_ref.values()
-                      if q.ok and q.ref != part.ref and parts[q.ref].side == part.side
+                      if q.ok and not q.group and q.ref != part.ref and parts[q.ref].side == part.side
                       and q.rect.intersects(zone)]
         if not neighbours:
             continue
@@ -249,6 +252,16 @@ def _failed_clusters(parts: Dict[str, Part], failed: List[str], link_gap: float)
     return [g for g in groups.values() if len(g) >= 2]
 
 
+def clusters_across_rows(cfg: PlacerConfig, parts: Dict[str, Part], placements: List[Placement],
+                         row_placer) -> Set[str]:
+    """Unplaced parts of a cluster that isn't just a piece of one row (a 2x2 block,
+    say): their labels should become one block, not one strip per row."""
+    failed = [pl.ref for pl in placements if not pl.ok and pl.ref in parts]
+    rows = [set(refs) for _, refs in row_placer.homeless]
+    return {r for c in _failed_clusters(parts, failed, cfg.group_link_gap)
+            if len(c) <= GROUP_MAX_MEMBERS and not any(set(c) <= row for row in rows) for r in c}
+
+
 def _group_companions(cfg: PlacerConfig, parts: Dict[str, Part], by_ref: Dict[str, Placement],
                       members: List[str]) -> List[str]:
     """Placed parts that belong to the same cluster visually: they sit inside
@@ -262,7 +275,7 @@ def _group_companions(cfg: PlacerConfig, parts: Dict[str, Part], by_ref: Dict[st
         part = parts.get(ref)
         if part is None or not pl.ok or ref in members or part.side != parts[members[0]].side:
             continue
-        if pl.direction.startswith("group") or part.courtyard.area > 2.0 * biggest:
+        if pl.group or part.courtyard.area > 2.0 * biggest:
             continue
         c = part.courtyard
         inside = box.x0 <= c.cx <= box.x1 and box.y0 <= c.cy <= box.y1
@@ -386,8 +399,8 @@ def _place_group(ctx: PlacementContext, cfg: PlacerConfig, parts: Dict[str, Part
     for r, pl in done.items():
         pl.direction = "group " + _side_word(parts[r], pl.rect)
         pl.group = tuple(names)
-        if ctx.legibility is not None:
-            ctx.legibility.groups[r] = frozenset(names)
+    if ctx.legibility is not None:
+        ctx.legibility.join(names)
     return done
 
 
@@ -465,13 +478,16 @@ def refine_relative_positions(ctx: PlacementContext, cfg: PlacerConfig, parts: D
     t0 = time.perf_counter()
     moved_total = 0
     reach = cfg.relpos_radius + 4.0
+    moved_from_to: Optional[List[Rect]] = None        # by the previous round; None: look everywhere
     for rnd in range(REFINE_ROUNDS):
-        scored = []
+        zones, moved_from_to, scored = moved_from_to, [], []
         for ref, pl in by_ref.items():
             part = parts.get(ref)
-            if (part is None or not pl.ok or pl.direction.startswith("group")
+            if (part is None or not pl.ok or pl.group
                     or pl.rect.gap_to(part.courtyard) <= cfg.relpos_min_gap):
                 continue
+            if zones is not None and all(part.courtyard.gap_to(z) > reach for z in zones):
+                continue                             # nothing moved nearby: same result as before
             scored.append((ctx.relative_position_penalty(part, pl.rect), ref))
         moved = 0
         ordered = sorted(scored, reverse=True)
@@ -488,7 +504,7 @@ def refine_relative_positions(ctx: PlacementContext, cfg: PlacerConfig, parts: D
             local.slide_extra = min(far.slide_extra, local.max_gap)
             strategy = get_strategy(cfg.strategy)(local)
             ctx.uncommit(part)
-            new = strategy.place_one(ctx, part)
+            new = strategy.place_one(ctx, part, old.cost + cfg.w_relpos * pen_old)
             if new.ok and new.rect != old.rect:
                 pen_new = ctx.relative_position_penalty(part, new.rect)
                 if (pen_new < pen_old
@@ -497,6 +513,7 @@ def refine_relative_positions(ctx: PlacementContext, cfg: PlacerConfig, parts: D
                     if _neighbours_still_legible(ctx, parts, by_ref, part, reach):
                         new.direction = "refined " + new.direction
                         by_ref[ref] = new
+                        moved_from_to += [old.rect, new.rect]
                         moved += 1
                         continue
                     ctx.uncommit(part)
@@ -560,10 +577,10 @@ def push_away(ctx: PlacementContext, cfg: PlacerConfig, parts: Dict[str, Part],
     for k, ref in enumerate(failed, 1):
         progress.step(k, len(failed))
         part = parts[ref]
-        movable = {r for r, q in by_ref.items() if q.ok and r != ref and parts[r].side == part.side}
+        movable = {r for r, q in by_ref.items() if q.ok and not q.group and r != ref and parts[r].side == part.side}
         tries = []
         per_set: Counter = Counter()
-        for c in sorted(gen.generate(part), key=lambda c: c.cost)[:PUSH_SCAN]:
+        for c in itertools.islice(gen.in_order(part), PUSH_SCAN):
             owners = _only_label_blockers(ctx, part, c.rect, movable)
             if not owners or len(owners) > cfg.push_max:
                 continue
@@ -755,12 +772,13 @@ def align_labels(ctx: PlacementContext, cfg: PlacerConfig, parts: Dict[str, Part
         gen = getattr(local, "generator", None)
         if gen is None:
             continue
-        orig_dirs = getattr(strategy, "generator").directions_for(part)
-        rank = orig_dirs.index(SIDE_NAME[target]) if SIDE_NAME[target] in orig_dirs else len(orig_dirs)
-        movable = {r for r, q in by_ref.items() if q.ok and r != ref and parts[r].side == part.side}
+        costs = getattr(strategy, "generator").direction_costs(part)
+        rank = costs.get(SIDE_NAME[target], len(costs))
+        movable = {r for r, q in by_ref.items() if q.ok and not q.group and r != ref and parts[r].side == part.side}
+        ctx.uncommit(part)                               # its own old spot is free and not in the way
         tries = []
         per_set: Counter = Counter()
-        for c in sorted(gen.generate(part), key=lambda c: c.cost)[:PUSH_SCAN]:
+        for c in itertools.islice(gen.in_order(part), PUSH_SCAN):
             owners = _only_label_blockers(ctx, part, c.rect, movable)
             if owners is None or len(owners) > cfg.push_max:
                 continue
@@ -793,6 +811,8 @@ def align_labels(ctx: PlacementContext, cfg: PlacerConfig, parts: Dict[str, Part
                 log.info("align: %s -> %s side (like its row/column)%s", ref, SIDE_NAME[target],
                          f", moving {', '.join(owners)}" if owners else "")
                 break
+        else:
+            ctx.commit(part, old)
     if moved:
         log.info("align: %d labels moved to match their neighbours in %.2fs", moved, time.perf_counter() - t0)
     return [by_ref[pl.ref] for pl in placements]
@@ -901,6 +921,9 @@ def resolve_kept_failures(ctx: PlacementContext, strategy, parts: Dict[str, Part
         if rnd == MAX_RIPUP_ROUNDS:
             demote(ctx, parts, by_ref, ripped, registered)
             break
+        if ctx.legibility is not None:
+            for r in ripped:
+                ctx.legibility.leave(r)
         for pl in strategy.place(ctx, [parts[r] for r in ripped]):
             by_ref[pl.ref] = pl
     return [by_ref[pl.ref] for pl in placements]
@@ -926,6 +949,8 @@ def make_room_for_misleading(ctx: PlacementContext, strategy, parts: Dict[str, P
         for q in list(by_ref.values()):
             if not q.ok or parts[q.ref].side != parts[pl.ref].side or not q.rect.intersects(kr, clr):
                 continue
+            if ctx.legibility is not None:
+                ctx.legibility.leave(q.ref)
             ctx.uncommit(parts[q.ref])
             new = strategy.place(ctx, [parts[q.ref]])[0]     # commits on success
             if new.ok:
@@ -933,6 +958,10 @@ def make_room_for_misleading(ctx: PlacementContext, strategy, parts: Dict[str, P
                 by_ref[q.ref] = new
             else:
                 ctx.commit(parts[q.ref], q)
+                if q.group and ctx.legibility is not None:
+                    ctx.legibility.groups[q.ref] = frozenset(q.group)
+                    if q.group_gap is not None:
+                        ctx.legibility.group_gap[q.ref] = q.group_gap
                 log.info("%s overlaps the old label of %s and has nowhere else to go", q.ref, pl.ref)
     return [by_ref[pl.ref] for pl in placements]
 
@@ -1020,12 +1049,18 @@ def run(board: BoardModel, cfg: PlacerConfig,
                            legibility=LegibilityChecker(board, cfg, index))
 
     strategy = get_strategy(cfg.strategy)(cfg)
+    in_rows: Dict[str, Placement] = {}
+    row_placer = None
+    if cfg.place_rows:
+        progress.phase(0.09, 0.22, tr("Placing rows of references"))
+        in_rows, row_placer = place_rows(ctx, cfg, to_place)
+    singles = [p for p in to_place if p.ref not in in_rows]
     if cfg.order == "constrained":
-        ordered = order_most_constrained(ctx, strategy, to_place)
+        ordered = order_most_constrained(ctx, strategy, singles)
     else:
-        ordered = ORDERINGS[cfg.order](to_place)
-    progress.phase(0.09, 0.38, tr("Placing references"), ticks=True)
-    placements = strategy.place(ctx, ordered)
+        ordered = ORDERINGS[cfg.order](singles)
+    progress.phase(0.22, 0.38, tr("Placing references"), ticks=True)
+    placements = list(in_rows.values()) + strategy.place(ctx, ordered)
     by_part = {p.ref: p for p in to_place}
     n_failed = sum(1 for p in placements if not p.ok)
     if n_failed:
@@ -1033,9 +1068,16 @@ def run(board: BoardModel, cfg: PlacerConfig,
     if cfg.local_repair:
         progress.phase(0.38, 0.46, tr("Moving nearby references to make room"))
         placements = local_repair(ctx, strategy, by_part, placements)
+    if row_placer is not None:
+        progress.phase(0.46, 0.47, tr("Placing rows of references"))
+        blocks = clusters_across_rows(cfg, by_part, placements, row_placer) if cfg.group_far else set()
+        placements = row_placer.place_away(placements, skip=blocks)
     if cfg.group_far:
-        progress.phase(0.46, 0.50, tr("Placing groups"))
+        progress.phase(0.47, 0.49, tr("Placing groups"))
         placements = group_far(ctx, cfg, by_part, placements)
+    if row_placer is not None:
+        progress.phase(0.49, 0.50, tr("Placing rows of references"))
+        placements = row_placer.place_away(placements)
     if cfg.far_search:
         progress.phase(0.50, 0.58, tr("Searching further away"), ticks=True)
         placements = far_search(ctx, cfg, by_part, placements)
@@ -1081,7 +1123,7 @@ def log_choices(ctx: PlacementContext, strategy, parts: Dict[str, Part],
             log.info("  %s: no spot (%s)", pl.ref, pl.note)
             continue
         line = f"  {pl.ref}: {pl.direction}, {pl.rect.gap_to(part.courtyard):.2f} mm from the part, cost {pl.cost:.2f}"
-        if pl.cost > 0.01 and not pl.direction.startswith(("group", "pushed", "moved")):
+        if pl.cost > 0.01 and not pl.group and not pl.direction.startswith(("pushed", "moved")):
             try:
                 b = explain_failure(ctx, strategy, part, below_cost=pl.cost - 1e-6)
             except Exception:                                      # diagnostics only
@@ -1200,6 +1242,8 @@ def validate(board: BoardModel, cfg: PlacerConfig, placements: List[Placement],
         for pl in placed:
             if pl.group:
                 leg.groups[pl.ref] = frozenset(pl.group)
+            if pl.group_gap is not None:
+                leg.group_gap[pl.ref] = pl.group_gap
         for pl in placed:
             index.remove(handles[pl.ref])
             why = leg.check(parts[pl.ref], pl.rect)

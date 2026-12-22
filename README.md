@@ -92,14 +92,27 @@ Common options: `--config FILE`, `--ignore-vias`, `--side top|bottom|both`,
 
 ## Placement rules
 
-For each part (by default from the largest courtyard to the smallest, so large parts get their position first):
+Rows and columns of similar parts come first (`place_rows`, on by default). Their references are placed as one strip,
+in the order of the parts. In this order of preference:
+
+- beside the parts, all on the same side and in line (a long row may be split into several strips)
+- one after the other beyond an end of the row
+- together in a free area nearby, up to `group_max_gap` away, once all other parts are placed
+
+A row that does better part by part, and every other part, goes through the steps below (by default from the largest
+courtyard to the smallest, so large parts get their position first):
 
 1. Candidate positions are generated around the courtyard, in 0.05 mm steps up to 0.5 mm from it and in `gap_step`
-   steps beyond that: direction (above → left → right → below; for vertical parts turned by 90° to left → above →
-   below → right) × text angle (follows the part; with `follow_fallback` the other direction is the last resort)
-   × distance (from 0.15 mm in steps of 0.2 mm up to 1.5 mm) × sliding along the edge (0, ±0.2, ±0.4 … up to half
+   steps beyond that: direction (above → left → right → below; for upright parts turned by 90° to left → above →
+   below → right) × text angle (along the long side of the part; parts that are about square, such as SOT-23-6,
+   prefer horizontal text; with `follow_fallback` the other direction is the last resort)
+   × distance (from 0.15 mm in steps of 0.2 mm up to 1.5 mm; in tight places also closer, down to reaching into
+   the part's own courtyard as far as the `courtyard` clearance allows) × sliding along the edge (0, ±0.2, ±0.4 … up to half
    the edge length)
-2. Each candidate gets a cost: `direction rank × 1.0 + extra distance × 1.5/mm + sliding × 0.8/mm + vertical 0.6`
+2. Each candidate gets a cost: `direction rank × 1.0 + extra distance × 1.5/mm + sliding × 0.8/mm`, plus 4.0 for
+   vertical text on a square part. Left and right of an upright part are nearly equal, as are above and below a
+   square one. A position right against another part or reference costs up to 2.0 more (`w_near`), because it is
+   easily misread
 3. The cheapest position that passes the collision check and the **legibility check** is taken, and becomes an
    obstacle for the parts that follow. The legibility check (`legibility`, on by default):
    - Nearest: the gap between a reference and the courtyard of its own part may not be more than 0.05 mm
@@ -217,15 +230,18 @@ The window saves to the two JSON files below. Later layers override earlier ones
 | `on_fail_misleading` | Nothing fits and the old position is misleading: `keep` (default: stays, doesn't push others out, listed for manual work) / `hide` |
 | `fine_step`, `fine_range` | Fine steps close to the courtyard (default 0.05 mm steps within 0.5 mm) |
 | `align_labels`, `align_extra_cost` | Same side for the references of parts in a row (on by default): a reference that differs moves to the side the row uses, and references in the way make room, for at most `align_extra_cost` more (default 2.5) |
-| `group_far`, `group_companions`, `group_max_gap` | References of adjacent parts that don't fit go to one free area nearby, arranged like the parts; small parts in between that would fit come along (on by default). The area is at most 6 mm from the parts |
+| `group_far`, `group_companions`, `group_max_gap` | References of adjacent parts that don't fit go to one free area nearby, arranged like the parts; small parts in between that would fit come along (on by default). The area is at most 6 mm from the parts; this limit also applies to the strips of `place_rows` |
+| `place_rows` | Place the references of parts in a row as one strip (on by default, see above). Has no effect with `keep_existing_if_valid` |
 | `far_search`, `far_max_gap` | Search further away for unplaced references (on by default), and how far (default 3 mm) |
 | `slide_step`, `slide_extra`, `max_slide` | Step for sliding along the edge; up to half the edge length by default, `slide_extra` allows more, `max_slide` is the hard limit (default 3 mm, keeps large parts fast) |
-| `orientation` | `follow` (default: horizontal parts get horizontal references, vertical parts vertical ones) / `auto` (horizontal first) / `horizontal` / `keep` (current angle) |
+| `orientation` | `follow` (default: along the long side of the part, horizontal for parts that are about square) / `auto` (horizontal first) / `horizontal` / `keep` (current angle) |
 | `follow_fallback` | With `follow`: allow the other text direction once nothing fits in the part's own direction (default false) |
-| `square_ratio` | With `follow`: parts whose courtyard aspect ratio is below this (round test points, square parts) may use both text directions (default 1.3) |
-| `rotate_directions` | With `follow`: turn the direction priority by 90° for vertical parts (above→left, left→above, right→below, below→right), so the reference sits along the long side (default true) |
+| `square_ratio` | With `follow`: parts whose courtyard aspect ratio is below this (round test points, SOT-23-6, many ICs) count as square: horizontal text preferred, vertical allowed (default 1.3) |
+| `rotate_directions` | With `follow`: turn the direction priority by 90° for upright parts (above→left, left→above, right→below, below→right), so the reference sits along the long side (default true) |
 | `vertical_angle` | Angle of vertical text, default 90 (reads bottom to top) |
-| `w_direction`, `w_gap`, `w_slide`, `w_vertical` | Cost weights |
+| `w_direction`, `w_gap`, `w_slide`, `w_vertical` | Cost weights; `w_vertical` (default 0.6) only with `auto` |
+| `w_square_vertical` | With `follow`: cost of vertical text on a square part (default 4) |
+| `w_near` | Cost of a position right against another part or reference (default 2, 0 = ignored) |
 | `pad_include_mask`, `mask_expansion_min` | Measure pads by their mask opening (on by default); assume at least this mask expansion in mm (default 0) |
 | `avoid_vias` | Default true. With false, references may cover vias (plugged, filled or tented) and vias are no longer obstacles |
 | `clearance`, `ignore_kinds` | See the table above; `ignore_kinds` accepts any obstacle kind, such as `["courtyard"]` |
@@ -277,7 +293,8 @@ src/                   exactly what KiCad gets as the plugin folder
     model.py           BoardModel / Part / Obstacle / Placement, JSON snapshots
     spatial.py         SpatialIndex interface and GridIndex (could be replaced by an R-tree)
     config.py          PlacerConfig
-    engine.py          run(): select parts → build the index → sort → run the strategy → independent validate()
+    engine.py          run(): select parts → build the index → rows → run the strategy → independent validate()
+    rows.py            rows and columns of parts, placed as strips
     strategies/
       base.py          PlacementStrategy, CollisionChecker, PlacementContext, registry
       rule_based.py    RingCandidateGenerator and RuleBasedStrategy
@@ -331,6 +348,7 @@ and its translation. Processing orders are functions in `engine.ORDERINGS`; obst
 
 ## Known limits and ideas
 
+- Long rows with obstacles in between are split into several strips, which may end up on different sides.
 - Mostly greedy: references are only taken up and placed again for the cases described above, so the result
   depends on the processing order. A next step could be global optimisation (simulated annealing, say).
 - Collisions use axis-aligned rectangles, which is conservative for parts at angles other than 90°. Polygons

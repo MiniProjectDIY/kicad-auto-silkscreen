@@ -143,7 +143,8 @@ def test_apply_writes_one_commit_and_centres_text():
     assert t.position.x / 1e6 == pytest.approx(pl.anchor[0], abs=1e-6)
     assert t.position.y / 1e6 == pytest.approx(pl.anchor[1], abs=1e-6)
     assert t.attributes.horizontal_alignment == HorizontalAlignment.HA_CENTER
-    assert t.position.y / 1e6 < 5 - 0.75          # above the courtyard
+    t2 = fps[1].reference_field.text              # stacked: both on the same side, each next to its part
+    assert t.position.x == t2.position.x and t.position.y / 1e6 == 5 and t2.position.y / 1e6 == 7
 
 
 def test_apply_on_fail_hide():

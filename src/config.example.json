@@ -18,6 +18,7 @@
   "slide_extra": 0.0,
   "legibility": true,
   "assoc_tolerance": 0.05,
+  "place_rows": true,
   "far_search": true,
   "far_max_gap": 3.0,
   "max_slide": 3.0,
@@ -30,6 +31,8 @@
   "w_gap": 1.5,
   "w_slide": 0.8,
   "w_vertical": 0.6,
+  "w_square_vertical": 4.0,
+  "w_near": 2.0,
   "clearance": {
     "pad": 0.15,
     "via": 0.1,

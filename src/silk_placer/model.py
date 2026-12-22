@@ -146,6 +146,7 @@ class Placement:
     cost: float = 0.0
     note: str = ""                    # e.g. dominant rejection reason when ok=False
     action: str = ""                  # ok=False only: "" (= cfg.on_fail) | "hide" | "keep_misleading"
-    group: tuple = ()                 # refs placed together with this one (see engine.group_far)
+    group: tuple = ()                 # refs placed together with this one (see rows.py, engine.group_far)
+    group_gap: Optional[float] = None # strips only: distance between the labels and their row of parts
     blockers: list = field(default_factory=list)   # ok=False only: see engine.explain_failure
                                       # keep_misleading: left in place, not treated as an obstacle
