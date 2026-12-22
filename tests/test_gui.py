@@ -187,6 +187,31 @@ def test_popup_menu_keyboard_choice(app, tmp_path):
     assert menu.choose("x", root) is None
 
 
+def test_menu_icons_have_a_sharp_version_for_high_dpi(app):
+    from silk_placer import menu
+    root = Path(__file__).resolve().parent.parent / "src"
+    names = [entry[2] for entry in menu.ITEMS if entry and entry[2]]
+    assert len(names) == 3
+    for name in names:
+        icon = menu.menu_icon(root, name)
+        assert icon.IsOk() and icon.GetDefaultSize() == wx.Size(16, 16)
+        assert icon.GetPreferredBitmapSizeAtScale(2.0) == wx.Size(32, 32)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_windows_does_not_stretch_the_plugin_windows():
+    """In a process of its own: the setting only works before the first window."""
+    import subprocess
+    code = ("import argparse, ctypes, sys; sys.path.insert(0, sys.argv[1]); from silk_placer import cli; "
+            "cli._setup(argparse.Namespace(log=None, verbose=False)); import wx; app = wx.App(False); "
+            "u = ctypes.windll.user32; u.GetThreadDpiAwarenessContext.restype = ctypes.c_void_p; "
+            "print(u.GetAwarenessFromDpiAwarenessContext(ctypes.c_void_p(u.GetThreadDpiAwarenessContext())))")
+    src = Path(__file__).resolve().parent.parent / "src"
+    r = subprocess.run([sys.executable, "-B", "-c", code, str(src)], stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, timeout=30)
+    assert r.stdout.split()[-1:] == ["2"], r.stdout + r.stderr            # 2 = per-monitor aware
+
+
 def test_restore_dialog_skips_net_ties_by_default(app):
     from silk_placer.gui import RestoreDialog
     from silk_placer.kicad_io import RestoreItem

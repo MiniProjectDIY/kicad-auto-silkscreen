@@ -17,13 +17,13 @@ from .i18n import N_, tr
 
 log = logging.getLogger("silk_placer")
 
-# (id, label, icon file, runner key)
+# (id, label, icon: <name>-24.png and <name>-48.png)
 ITEMS = [
-    ("place", N_("Auto-place references"), "icon-24.png"),
-    ("restore", N_("Restore references…"), "icon-restore-24.png"),
+    ("place", N_("Auto-place references"), "icon"),
+    ("restore", N_("Restore references…"), "icon-restore"),
     ("failures", N_("Unplaced references…"), None),
     None,
-    ("settings", N_("Settings…"), "icon-cfg-24.png"),
+    ("settings", N_("Settings…"), "icon-cfg"),
     ("log", N_("Show the last log"), None),
 ]
 
@@ -40,6 +40,14 @@ def selection_summary(board, parts=()) -> Tuple[int, str]:
     if n:
         return n, tr("Selected: {n} → only these are processed", n=n)
     return 0, tr("Nothing selected → whole board")
+
+
+def menu_icon(plugin_root: Path, name: str):
+    """16 px icon, with larger versions for screens scaled to 150% and 200%."""
+    import wx
+    return wx.BitmapBundle.FromBitmaps([
+        wx.Bitmap(wx.Image(str(plugin_root / f"{name}-{file_size}.png")).Scale(px, px, wx.IMAGE_QUALITY_HIGH))
+        for px, file_size in ((16, 24), (24, 24), (32, 48))])
 
 
 def choose(header: str, plugin_root: Path) -> Optional[str]:
@@ -59,16 +67,14 @@ def choose(header: str, plugin_root: Path) -> Optional[str]:
     head.Enable(False)
     menu.AppendSeparator()
     ids = {}
-    size = frame.FromDIP(16)
     for entry in ITEMS:
         if entry is None:
             menu.AppendSeparator()
             continue
         key, label, icon = entry
         item = wx.MenuItem(menu, wx.ID_ANY, tr(label))
-        if icon and (plugin_root / icon).exists():
-            img = wx.Image(str(plugin_root / icon))
-            item.SetBitmap(wx.Bitmap(img.Scale(size, size, wx.IMAGE_QUALITY_HIGH)))
+        if icon:
+            item.SetBitmap(menu_icon(plugin_root, icon))
         menu.Append(item)
         ids[item.GetId()] = key
         if key == "log" and not (plugin_root / "last_run.log").exists():

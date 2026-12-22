@@ -64,8 +64,23 @@ def _parser() -> argparse.ArgumentParser:
 PLUGIN_MODE = bool(os.environ.get("KICAD_API_SOCKET"))   # launched by KiCad
 
 
+def _enable_high_dpi() -> None:
+    """Draw windows at the screen's real resolution. The Python that comes with
+    KiCad doesn't ask Windows for this (KiCad itself does), so Windows would
+    enlarge the finished window, with jagged text. Only works before the
+    process has its first window; later calls do nothing."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        per_monitor_v2 = ctypes.c_void_p(-4)         # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(per_monitor_v2)
+    except (AttributeError, OSError) as e:           # Windows older than 10 1703
+        log.debug("no high-DPI support: %s", e)
+
+
 def _setup(args) -> None:
-    """Logging and interface language, for every entry point."""
+    """Logging, interface language and sharp windows, for every entry point."""
     handlers: List[logging.Handler] = []
     log_file = args.log
     # as a plugin, stdout isn't visible: keep a log next to the plugin instead
@@ -79,6 +94,7 @@ def _setup(args) -> None:
                         format="%(asctime)s %(message)s", datefmt="%H:%M:%S",
                         handlers=handlers, force=True)
     set_language(SettingsStore(PLUGIN_ROOT).language())
+    _enable_high_dpi()
 
 
 def _notify(title: str, message: str, error: bool = False) -> None:
