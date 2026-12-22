@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from silk_placer import PlacerConfig, run  # noqa: E402
 from silk_placer.geometry import Rect, is_vertical  # noqa: E402
 from silk_placer.model import BoardModel, Obstacle, ObstacleKind, Side  # noqa: E402
-from silk_placer.rows import find_rows, spread  # noqa: E402
+from silk_placer.rows import SNAP, find_rows, spread  # noqa: E402
 from silk_placer.spatial import GridIndex  # noqa: E402
 from silk_placer.strategies import CollisionChecker, LegibilityChecker, PlacementContext  # noqa: E402
 from silk_placer.strategies.rule_based import RingCandidateGenerator, body_shape, gap_cost  # noqa: E402
@@ -178,6 +178,84 @@ def test_real_board_r93_r95_and_the_ics_around_them():
         assert abs(pl[ref].rect.cx - by_hand.cx) < 1 and abs(pl[ref].rect.cy - by_hand.cy) < 1, ref
 
 
+def test_real_board_c36_to_r54_form_one_column_in_a_gap_barely_wider_than_the_text():
+    """Crop of the AFCI_X00 board. Between the pads of U2 and C54 there is
+    0.014 mm more room than C54's text needs, which positions in steps of
+    0.05 mm miss. C54 then ended up behind C36's label on the other side."""
+    m = BoardModel.from_json(FIXTURES / "row_c36_r54.json")
+    res = run(m, PlacerConfig(**TIGHT))
+    pl = by_ref(res)
+    assert res.violations == [] and not res.failed
+    column = ("C36", "C54", "C26", "R54")
+    assert {pl[r].direction for r in column} == {"row left"} and set(pl["C36"].group) >= set(column)
+    xs, ys = [pl[r].rect.cx for r in column], [pl[r].rect.cy for r in column]
+    assert max(xs) - min(xs) <= 0.1 and ys == sorted(ys)
+    assert {pl[r].direction for r in ("R96", "R34", "R27", "C33")} == {"row right"}
+
+
+def test_strip_label_leaves_the_line_by_a_hair_if_that_makes_it_fit():
+    def board(room):
+        """A column with labels on the left, where the space for R2's label
+        is `room` wider than its text."""
+        b = Builder(40, 30)
+        for i, ref in enumerate(("R1", "R2", "R3")):
+            b.chip(ref, 20, 10 + 1.6 * i, 0, "0603")
+        c = b.parts[1].courtyard
+        block(b, Rect(c.x1 + 0.1, 5, c.x1 + 8, 18), Rect(c.x0 - 8, 5, c.x0 - 3, 18),       # right side closed
+              Rect(c.x0 - 3, c.cy - 0.3, c.x0 - 0.02 - 1.59 - room, c.cy + 0.3),         # both ends of R2's space
+              Rect(c.x0 - 0.02, c.cy - 0.3, c.x0 - 0.01, c.cy + 0.3))
+        return b.build()
+    cfg = dict(TIGHT, clearance=dict(TIGHT["clearance"], courtyard=0.0), directions=["left", "right"], far_search=False)
+    m = board(0.01)
+    pl = by_ref(run(m, PlacerConfig(**cfg)))
+    assert {p.direction for p in pl.values()} == {"row left"}
+    assert 0 < abs(pl["R2"].rect.cx - pl["R1"].rect.cx) <= SNAP + 1e-9
+    assert pl["R1"].rect.cx == pytest.approx(pl["R3"].rect.cx)
+
+
+def test_row_is_split_where_the_parts_change_not_inside_a_uniform_run():
+    from silk_placer.rows import alike
+    b = Builder(40, 40)
+    b.chip("C1", 20, 10, 0, "0805")
+    b.chip("C2", 20, 11.7, 0, "0603")
+    b.chip("C3", 20, 13.2, 0, "0603")
+    b.chip("C4", 20, 16.0, 0, "0603")
+    b.chip("C5", 20.3, 17.5, 0, "0603")
+    p = b.parts
+    assert [alike(a, c, "y") for a, c in zip(p, p[1:])] == [False, True, False, False]     # size, -, distance, offset
+
+
+def test_free_shift_finds_the_smallest_shift_into_a_narrow_gap():
+    b = Builder(40, 30)
+    block(b, Rect(10, 10, 12, 20), Rect(14.006, 10, 16, 20))                  # 2.006 mm in between
+    cfg = PlacerConfig(clearance={"silk": 0.0})
+    shift = placement_context(b.build(), cfg).checker.free_shift
+    label = Rect.from_center(13.03, 15, 2.0, 1.0)
+    s = shift(label, Side.TOP, "x", 0.05)
+    assert s == pytest.approx(-0.027) and shift(label, Side.TOP, "x", 0.01) is None  # to the middle of the gap
+    assert shift(Rect.from_center(9.02, 15, 2.0, 1.0), Side.TOP, "x", 0.05) == pytest.approx(-0.025)   # not touching
+    assert shift(label.translate(s, 0), Side.TOP, "x", 0.05) == 0.0           # free where it is
+    assert shift(label, Side.TOP, "y", 0.05) is None and shift(label, Side.BOTTOM, "x", 0.05) == 0.0
+    assert shift(Rect.from_center(13, 15, 2.1, 1.0), Side.TOP, "x", 0.5) is None     # too wide
+
+
+def test_second_look_puts_a_poorly_placed_label_into_a_narrow_gap(monkeypatch):
+    """R1's label fits above it, but between the positions that are tried first."""
+    from silk_placer import engine
+
+    def label():
+        b = Builder(40, 30)
+        b.chip("R1", 20, 15, 0, "0603")
+        top = b.parts[0].courtyard.y0 - 0.02
+        block(b, Rect(10, top - 0.96 - 3, 30, top - 0.96), Rect(10, top, 30, top + 0.01))      # 0.96 mm for 0.95
+        res = run(b.build(), PlacerConfig(**dict(TIGHT, w_direction=3.0)))
+        assert res.violations == []
+        return by_ref(res)["R1"]
+    assert label().direction == "top"
+    monkeypatch.setattr(engine, "second_look", lambda ctx, strategy, parts, placements: placements)
+    assert label().direction == "left"
+
+
 def test_rows_are_left_alone_when_only_problems_are_to_be_fixed():
     m = make_board()
     first = by_ref(run(m, PlacerConfig(place_rows=False)))
@@ -189,7 +267,7 @@ def test_rows_are_left_alone_when_only_problems_are_to_be_fixed():
 
 
 @pytest.mark.parametrize("name, kw", [
-    (name, kw) for names, kw in ((("c122_r149", "group_r125", "row_r93_r95", "tp3_tp4"), {}),
+    (name, kw) for names, kw in ((("c122_r149", "group_r125", "row_c36_r54", "row_r93_r95", "tp3_tp4"), {}),
                                  (("c122_r149", "group_r125", "row_r93_r95", "tp3_tp4"), TIGHT),
                                  (("c122_r149", "row_r93_r95"), dict(TIGHT, order="constrained")),
                                  (("group_r125", "tp3_tp4"), dict(orientation="auto"))) for name in names])

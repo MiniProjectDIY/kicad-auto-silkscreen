@@ -527,6 +527,48 @@ def refine_relative_positions(ctx: PlacementContext, cfg: PlacerConfig, parts: D
     return [by_ref[pl.ref] for pl in placements]
 
 
+SECOND_LOOK_COST = 1.5   # labels that cost more than this ...
+SECOND_LOOK_GAIN = 0.3   # ... move if that saves at least this much
+
+
+def second_look(ctx: PlacementContext, strategy, parts: Dict[str, Part],
+                placements: List[Placement]) -> List[Placement]:
+    """Labels without a spot, or with a poor one, try again: spots that a label
+    has left in the meantime, and gaps so narrow that the candidate positions
+    miss them (`squeeze_in`). Strips, groups and aligned labels stay."""
+    if not hasattr(strategy, "squeeze_in") or getattr(strategy, "keep_existing", False):
+        return placements
+    out, moved = [], []
+    by_ref = {pl.ref: pl for pl in placements}
+    for pl in placements:
+        part, now = parts[pl.ref], math.inf
+        out.append(pl)
+        if pl.group or pl.direction.startswith("aligned"):
+            continue
+        ctx.uncommit(part)
+        if pl.ok:
+            now = strategy.total_cost(ctx, part, pl.rect, pl.cost)
+        best = None
+        if now > SECOND_LOOK_COST:
+            limit = now - SECOND_LOOK_GAIN
+            for find in (strategy.place_one, strategy.squeeze_in):
+                new = find(ctx, part, limit)
+                if new is not None and new.ok:
+                    total = strategy.total_cost(ctx, part, new.rect, new.cost)
+                    if total < limit:
+                        best, limit = new, total
+        if best is not None:
+            ctx.commit(part, best)
+            if not pl.ok or _neighbours_still_legible(ctx, parts, by_ref, part, ctx.cfg.relpos_radius + 4.0):
+                out[-1] = by_ref[pl.ref] = best
+                moved.append(pl.ref)
+                continue
+        ctx.commit(part, pl)
+    if moved:
+        log.info("second look: better spots for %s", ", ".join(moved))
+    return out
+
+
 def _neighbours_still_legible(ctx, parts, by_ref, moved: Part, reach: float,
                               skip: Optional[Set[str]] = None) -> bool:
     if ctx.legibility is None or not ctx.legibility.enabled:
@@ -1093,6 +1135,7 @@ def run(board: BoardModel, cfg: PlacerConfig,
     if cfg.refine_relpos and cfg.w_relpos > 0:
         progress.phase(0.80, 0.90, tr("Fine-tuning far references"))
         placements = refine_relative_positions(ctx, cfg, by_part, placements)
+    placements = second_look(ctx, strategy, by_part, placements)
     if cfg.on_fail == "keep":
         progress.phase(0.90, 0.93, tr("Checking for conflicts"))
         placements = resolve_kept_failures(ctx, strategy, {p.ref: p for p in to_place}, placements)

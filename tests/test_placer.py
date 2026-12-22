@@ -447,7 +447,7 @@ def test_push_away_moves_neighbour_labels_to_place_boxed_in_ref():
     pl = by_ref(res)
     assert all(p.ok for p in res.placements) and res.violations == []
     assert pl["TP4"].direction.startswith("pushed")
-    assert any(pl[r].direction.startswith("moved") for r in ("C38", "R74", "TP3"))
+    assert any(pl[r].rect != by_ref(off)[r].rect for r in ("C38", "R74", "TP3"))
     # selecting only TP4: the others' labels are not part of the run and stay put
     m2 = BoardModel.from_json(FIXTURES / "tp3_tp4.json")
     only = run(m2, cfg, {m2.part_by_ref("TP4").uid})

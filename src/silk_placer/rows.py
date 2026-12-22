@@ -37,10 +37,12 @@ ROW_LINK_GAP = 1.5         # mm between the courtyards of two parts in one row
 ROW_SIZE_RATIO = 1.7       # parts in a row differ at most this much in size
 MAX_STRIP = 12             # labels in one strip
 SPLIT_COST = 1.5           # for each additional strip in a row
+BREAK_COST = 2.0           # ... that starts between two parts that look like one unit
 LEFT_OUT = 6.0             # a part that gets no spot in a strip
 STRAY = 10.0               # a part without a spot, or more than 2 mm from its label
 STAGGER_COST = 0.2         # per label, when the labels of a strip are not on one line
 STRIP_GAP_WEIGHT = 0.35    # distance counts less for a strip: it is read as a whole
+SNAP = 0.05                # mm, a label may be this much out of line with its strip
 SLIDES = (0.0, 0.2, -0.2, 0.4, -0.4, 0.6, -0.6)
 END_MAX_GAP = 3.0          # mm between the row and a strip beyond its end
 AWAY_GRID = 0.25           # mm, step of the search for a free area
@@ -103,6 +105,14 @@ def find_rows(parts: List[Part], square_ratio: float) -> List[Tuple[str, List[st
     return out
 
 
+def alike(a: Part, b: Part, axis: str) -> bool:
+    """Neighbours in a row that look like one unit: the same size, in line and
+    close together. Their labels shouldn't be on different sides."""
+    ca, cb = a.courtyard, b.courtyard
+    lo, hi = (ca.y0 - cb.y0, ca.y1 - cb.y1) if axis == "x" else (ca.x0 - cb.x0, ca.x1 - cb.x1)
+    return max(abs(lo), abs(hi)) <= 0.15 and ca.gap_to(cb) <= 0.5
+
+
 def spread(centres: Sequence[float], dist: Sequence[float]) -> List[float]:
     """The positions closest to `centres` (least squares) that keep the order and
     are at least `dist` apart."""
@@ -157,6 +167,7 @@ class RowPlacer:
         self.separation = max(cfg.clearance_for("ref"), 0.0) + 0.05
         self.homeless: List[Tuple[str, List[str]]] = []  # runs without a strip next to the row
         self._spots: Dict[tuple, Optional[float]] = {}
+        self._snaps: Dict[tuple, Optional[Rect]] = {}
         self._trouble: Dict[str, int] = {}
         out = max(cfg.max_gap - cfg.gap, 0.0)
         gaps = [0.1 * i for i in range(9) if 0.1 * i <= out + 1e-9]
@@ -175,7 +186,7 @@ class RowPlacer:
 
     def _forget(self) -> None:
         """The board changed: results of earlier checks are no longer valid."""
-        self._spots, self._trouble = {}, {}
+        self._spots, self._snaps, self._trouble = {}, {}, {}
 
     def _spot(self, part: Part, rect: Rect, mates: set, gap: float) -> Optional[float]:
         """Extra cost of a label at `rect`, or None if it isn't allowed there."""
@@ -188,11 +199,17 @@ class RowPlacer:
         return self._spots[key]
 
     def _try(self, run: _Run, rects: List[Rect], cost: float, budget: float, mates: set, gap: float,
-             taken: Sequence[Rect] = ()) -> Optional[float]:
+             taken: Sequence[Rect] = (), snap: bool = False) -> Optional[float]:
         """Total cost of the labels at `rects`, or None if one of them isn't
-        allowed or the total reaches `budget`."""
+        allowed or the total reaches `budget`. `snap`: labels may leave the line
+        by a hair if that makes them fit (changes `rects`)."""
         for i in sorted(range(len(run)), key=lambda i: -self._trouble.get(run.refs[i], 0)):   # troublemakers first
             extra = self._spot(run.parts[i], rects[i], mates, gap)
+            if extra is None and snap:
+                moved = self._snapped(run.parts[i], rects[i], run.axis)
+                if moved is not None:
+                    extra = self._spot(run.parts[i], moved, mates, gap)
+                    rects[i] = moved
             if extra is None or any(rects[i].intersects(t, self.separation - 0.05) for t in taken):
                 self._trouble[run.refs[i]] = self._trouble.get(run.refs[i], 0) + 1
                 return None
@@ -200,6 +217,16 @@ class RowPlacer:
             if cost >= budget:
                 return None
         return cost
+
+    def _snapped(self, part: Part, rect: Rect, axis: str) -> Optional[Rect]:
+        """`rect` moved across the row by at most SNAP so that it touches nothing.
+        Space next to a part can be only a few hundredths of a millimetre wider
+        than the label; a search in steps would miss it."""
+        key = (part.ref, axis, round(rect.cx, 3), round(rect.cy, 3))
+        if key not in self._snaps:
+            shift = self.ctx.checker.free_shift(rect, part.side, "y" if axis == "x" else "x", SNAP)
+            self._snaps[key] = None if shift is None else rect.translate(*((0.0, shift) if axis == "x" else (shift, 0.0)))
+        return self._snaps[key]
 
     def _commit(self, run: _Run, strip: Strip, kind: str) -> Dict[str, Placement]:
         """Take the strip, or {} if a label fails the full check after all."""
@@ -259,7 +286,7 @@ class RowPlacer:
                             continue
                         rects = [run.rect(i, run.spread[i] + slide, line[i] + out * (gap + run.depth[i] / 2))
                                  for i in range(n)]
-                        total = self._try(run, rects, cost, budget, row, 0.0, taken)
+                        total = self._try(run, rects, cost, budget, row, 0.0, taken, snap=True)
                         if total is not None:
                             best, budget = Strip(total, side, rects), total
         return best
@@ -329,14 +356,16 @@ class RowPlacer:
             return {}, []
         # best[j]: (cost, start of the last strip, that strip, labels so far) for the first j parts
         best: List[tuple] = [(0.0, 0, None, ())]
+        split = [SPLIT_COST] + [SPLIT_COST + BREAK_COST * alike(self.parts[a], self.parts[b], axis)
+                                for a, b in zip(row, row[1:])]                    # cost of a strip that starts at i
         for j in range(1, len(row) + 1):
             top = (best[j - 1][0] + LEFT_OUT, j - 1, None, best[j - 1][3])
             for i in range(max(0, j - MAX_STRIP), j - 1):
-                budget = top[0] - best[i][0] - SPLIT_COST
+                budget = top[0] - best[i][0] - split[i]
                 if budget > 0:
                     s = self.side_strip(self._run(axis, row[i:j]), budget, set(row), best[i][3])
                     if s is not None:
-                        top = (best[i][0] + SPLIT_COST + s.cost, i, s, best[i][3] + tuple(s.rects))
+                        top = (best[i][0] + split[i] + s.cost, i, s, best[i][3] + tuple(s.rects))
             best.append(top)
         strips, j = [], len(row)
         while j > 0:

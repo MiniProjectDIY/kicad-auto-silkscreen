@@ -95,7 +95,8 @@ Common options: `--config FILE`, `--ignore-vias`, `--side top|bottom|both`,
 Rows and columns of similar parts come first (`place_rows`, on by default). Their references are placed as one strip,
 in the order of the parts. In this order of preference:
 
-- beside the parts, all on the same side and in line (a long row may be split into several strips)
+- beside the parts, all on the same side and in line. A long row may be split into several strips, preferably where
+  the size or the spacing of the parts changes. In a narrow gap a reference may be up to 0.05 mm out of line
 - one after the other beyond an end of the row
 - together in a free area nearby, up to `group_max_gap` away, once all other parts are placed
 
@@ -133,6 +134,9 @@ courtyard to the smallest, so large parts get their position first):
    position from an earlier run), `on_fail_misleading` applies: by default the reference stays, but doesn't count
    as an obstacle, so it doesn't push out neighbours that are placed correctly, and the result window lists it
    under "Adjust by hand". It can also be hidden instead.
+
+Once everything is placed, references in a poor position get a second look: positions that have become free, and
+gaps so narrow that the steps of the search miss them.
 
 Obstacles and their clearances (`clearance`, mm):
 

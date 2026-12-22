@@ -27,6 +27,7 @@ from ..spatial import SpatialIndex
 
 
 NEAR_MARGIN = 0.6          # mm: another part this much further away than the own one no longer matters
+EDGE_MARGIN = 0.005        # mm, see CollisionChecker.free_shift
 CROWD_GAP = 0.3            # mm: labels closer than this read as one text
 CROWD_SHARE = 0.4          # ... cost per such label, as a share of w_near
 
@@ -74,6 +75,36 @@ class CollisionChecker:
         if reason:
             self.stats[reason] += 1
         return reason is None
+
+    def free_shift(self, rect: Rect, side: Side, axis: str, limit: float) -> Optional[float]:
+        """The smallest shift along `axis` ("x" / "y"), at most `limit` either way,
+        after which `rect` keeps the clearance to everything. None: there is none.
+        The result doesn't touch anything exactly (KiCad's DRC would report that):
+        it keeps EDGE_MARGIN, or in a narrower gap is in its middle."""
+        blocked = []                                     # shifts at which something is in the way
+        horizontal = axis == "x"
+        for orect, ob in self.index.query(rect.inflate(self._reach + limit)):
+            clearance = self._clearance[ob.kind]
+            if clearance is None or (ob.side is not None and ob.side is not side):
+                continue
+            o = orect.inflate(clearance)
+            if (rect.y_overlap(o) if horizontal else rect.x_overlap(o)) <= 1e-9 or o.w <= 0 or o.h <= 0:
+                continue
+            pair = (o.x0 - rect.x1, o.x1 - rect.x0) if horizontal else (o.y0 - rect.y1, o.y1 - rect.y0)
+            if pair[0] < -limit and pair[1] > limit:
+                return None                              # in the way at every shift
+            blocked.append(pair)
+        if not any(a + 1e-9 < 0.0 < b - 1e-9 for a, b in blocked):
+            return 0.0
+        best, start = None, -math.inf                    # start of the current gap between the blocked ranges
+        for a, b in sorted(blocked) + [(math.inf, math.inf)]:
+            if a > start:
+                margin = min(EDGE_MARGIN, (a - start) / 2)
+                s = min(max(0.0, start + margin), a - margin)
+                if abs(s) <= limit and (best is None or abs(s) < abs(best)):
+                    best = s
+            start = max(start, b)
+        return best
 
 
 class LegibilityChecker:

@@ -21,7 +21,8 @@ from __future__ import annotations
 import logging
 import time
 from collections import Counter
-from typing import Dict, Iterator, List, Tuple
+from dataclasses import replace
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from .. import progress
 from ..config import PlacerConfig
@@ -52,6 +53,7 @@ TIGHT_COST = 0.3           # label reaches into its own part's courtyard
 TIGHT_STEP = 0.05          # mm
 OPPOSITE_COST = 0.5        # the other one of two equally good sides, see direction_costs
 COST_BANDS = (1.5, 4.0, 8.0)
+SQUEEZE_MAX_COST = 8.0     # squeeze_in looks at spots up to this cost
 
 
 def is_squarish(part: Part, ratio: float) -> bool:
@@ -249,6 +251,40 @@ class RuleBasedStrategy(PlacementStrategy):
                 log.info("  %d/%d parts (%.1fs)", i, len(parts), time.perf_counter() - t_start)
         return results
 
+    def squeeze_in(self, ctx: PlacementContext, part: Part, below: float) -> Optional[Placement]:
+        """The best spot next to the part that the candidates miss by a hair, or
+        None if there is none for less than `below`: a gap can be only a few
+        hundredths of a millimetre wider than the text."""
+        best, cfg, below = None, self.cfg, min(below, SQUEEZE_MAX_COST)
+        for c in self.generator.in_order(part, below):
+            if c.cost >= below:
+                break
+            if c.rect.gap_to(part.courtyard) > cfg.fine_range:
+                continue
+            for axis in "xy":
+                shift = ctx.checker.free_shift(c.rect, part.side, axis, cfg.slide_step / 2)
+                if not shift:                            # no room, or free without a shift (place_one's job)
+                    continue
+                rect = c.rect.translate(shift, 0.0) if axis == "x" else c.rect.translate(0.0, shift)
+                if ctx.check(part, rect) is not None:
+                    continue
+                total = c.cost + ctx.near_penalty(part, rect)
+                if total < below:
+                    best, below = replace(c, rect=rect), total
+        return None if best is None else self._placement(part, best)
+
+    def total_cost(self, ctx: PlacementContext, part: Part, rect: Rect, cost: float) -> float:
+        """Cost of a candidate plus that of what is around it."""
+        cost += ctx.near_penalty(part, rect)
+        if self.cfg.w_relpos > 0 and rect.gap_to(part.courtyard) > self.cfg.relpos_min_gap:
+            cost += self.cfg.w_relpos * ctx.relative_position_penalty(part, rect)
+        return cost
+
+    @staticmethod
+    def _placement(part: Part, c: Candidate) -> Placement:
+        return Placement(part.ref, part.uid, True, c.rect, c.angle,
+                         part.anchor_for_center(c.rect.cx, c.rect.cy, c.angle), c.direction, c.cost)
+
     def place_one(self, ctx: PlacementContext, part: Part, limit: float = float("inf")) -> Placement:
         """`limit`: don't look at candidates that cost more."""
         if self.keep_existing and part.text_rect is not None:
@@ -272,14 +308,10 @@ class RuleBasedStrategy(PlacementStrategy):
             if first_cost is None:
                 first_cost = c.cost
             n_found += 1
-            total = c.cost + ctx.near_penalty(part, c.rect)
-            if self.cfg.w_relpos > 0 and c.rect.gap_to(part.courtyard) > self.cfg.relpos_min_gap:
-                total += self.cfg.w_relpos * ctx.relative_position_penalty(part, c.rect)
+            total = self.total_cost(ctx, part, c.rect, c.cost)
             if best is None or total < best[0]:
                 best = (total, c)
         if best is not None:
-            c = best[1]
-            anchor = part.anchor_for_center(c.rect.cx, c.rect.cy, c.angle)
-            return Placement(part.ref, part.uid, True, c.rect, c.angle, anchor, c.direction, c.cost)
+            return self._placement(part, best[1])
         ctx.checker.stats.update(reasons)
         return Placement(part.ref, part.uid, False, note="blocked by " + summarize_reasons(reasons.elements()))
