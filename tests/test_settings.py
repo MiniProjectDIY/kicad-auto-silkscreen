@@ -6,8 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from silk_placer.config import PlacerConfig  # noqa: E402
-from silk_placer.settings_store import SettingsStore, diff_config  # noqa: E402
+from auto_silkscreen.config import PlacerConfig  # noqa: E402
+from auto_silkscreen.settings_store import SettingsStore, diff_config  # noqa: E402
 
 
 def test_diff_only_changed_keys_and_nested():
@@ -36,7 +36,7 @@ def test_layers_and_save_roundtrip(tmp_path):
     cfg.avoid_vias = False
     path, diff = store.save("project", cfg)
     assert diff == {"avoid_vias": False}                      # orientation not duplicated
-    assert json.loads((proj / "silk_placer.json").read_text("utf-8")) == {"avoid_vias": False}
+    assert json.loads((proj / "auto_silkscreen.json").read_text("utf-8")) == {"avoid_vias": False}
 
     # changing the plugin default later still reaches the project
     p_cfg.orientation = "keep"
@@ -47,7 +47,27 @@ def test_layers_and_save_roundtrip(tmp_path):
     cfg = store.effective()
     cfg.avoid_vias = True
     _, diff = store.save("project", cfg)
-    assert diff == {} and not (proj / "silk_placer.json").exists()
+    assert diff == {} and not (proj / "auto_silkscreen.json").exists()
+
+
+def test_project_settings_from_before_the_rename(tmp_path):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    old, new = proj / "silk_placer.json", proj / "auto_silkscreen.json"
+    old.write_text(json.dumps({"avoid_vias": False}), "utf-8")
+    store = SettingsStore(tmp_path, proj)
+    cfg = store.effective()
+    assert cfg.avoid_vias is False and store.sources() == [str(old)]
+
+    cfg.gap = 0.3
+    store.save("project", cfg)                                # moves them to the new file
+    assert not old.exists()
+    assert json.loads(new.read_text("utf-8")) == {"avoid_vias": False, "gap": 0.3}
+
+    old.write_text(json.dumps({"gap": 0.9}), "utf-8")         # the new file wins if there are both
+    assert store.effective().gap == 0.3
+    store.save("project", store.base_for("project"))          # back to the defaults: nothing comes back
+    assert not old.exists() and not new.exists()
 
 
 def test_no_project_means_plugin_scope(tmp_path):

@@ -1,13 +1,13 @@
 """Command line / plugin entry point.
 
 Live (KiCad running, API server enabled):
-    python -m silk_placer                    # all references, applied as one undo step
-    python -m silk_placer --selection        # only selected footprints
-    python -m silk_placer --dry-run --preview out.svg
-    python -m silk_placer --dump board.json  # save a snapshot for offline work
+    python -m auto_silkscreen                    # all references, applied as one undo step
+    python -m auto_silkscreen --selection        # only selected footprints
+    python -m auto_silkscreen --dry-run --preview out.svg
+    python -m auto_silkscreen --dump board.json  # save a snapshot for offline work
 
 Offline (no KiCad needed):
-    python -m silk_placer --from-snapshot board.json --preview out.svg
+    python -m auto_silkscreen --from-snapshot board.json --preview out.svg
 """
 
 from __future__ import annotations
@@ -32,11 +32,11 @@ from .settings_store import SettingsStore
 from .strategies import available_strategies
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
-log = logging.getLogger("silk_placer")
+log = logging.getLogger("auto_silkscreen")
 
 
 def _parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="silk_placer", description="Auto-place KiCad reference designators")
+    ap = argparse.ArgumentParser(prog="auto_silkscreen", description="Auto-place KiCad reference designators")
     ap.add_argument("--config", help="JSON config; replaces the plugin/project config files")
     scope = ap.add_mutually_exclusive_group()
     scope.add_argument("--selection", dest="scope", action="store_const", const="selection",
@@ -99,7 +99,7 @@ def _setup(args) -> None:
 
 def _notify(title: str, message: str, error: bool = False) -> None:
     """Best-effort pop-up when running as a plugin (no console there)."""
-    if not PLUGIN_MODE or os.environ.get("SILK_PLACER_NO_DIALOG"):
+    if not PLUGIN_MODE or os.environ.get("AUTO_SILKSCREEN_NO_DIALOG"):
         return
     try:
         import wx  # bundled with KiCad; plugin venvs see it via --system-site-packages
@@ -134,7 +134,7 @@ def _project_dir(board) -> Optional[Path]:
 
 
 def _load_config(args, project_dir: Optional[Path] = None) -> PlacerConfig:
-    """Defaults <- plugin config.json <- project silk_placer.json <- CLI flags.
+    """Defaults <- plugin config.json <- project auto_silkscreen.json <- CLI flags.
     `--config FILE` replaces both files."""
     if args.config:
         cfg = PlacerConfig.from_layers([read_json(args.config)])
@@ -161,13 +161,13 @@ def _load_config(args, project_dir: Optional[Path] = None) -> PlacerConfig:
 
 
 @contextlib.contextmanager
-def progress_ui(title: str = "Silk Placer", message: Optional[str] = None):
+def progress_ui(title: str = "Auto Silkscreen", message: Optional[str] = None):
     """Progress window while the placer runs (plugin mode only). The window is
     closed when the block ends, or earlier with progress.finish()."""
     from . import progress
     message = message or tr("Reading the board…")
     window = None
-    if PLUGIN_MODE and not os.environ.get("SILK_PLACER_NO_DIALOG"):
+    if PLUGIN_MODE and not os.environ.get("AUTO_SILKSCREEN_NO_DIALOG"):
         try:
             from .gui import ProgressWindow
             window = ProgressWindow(title, message)
@@ -189,7 +189,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     args, extra = _parser().parse_known_args(argv)
     _setup(args)
-    log.info("silk_placer %s  python %s  args=%s", __version__, sys.version.split()[0], argv)
+    log.info("auto_silkscreen %s  python %s  args=%s", __version__, sys.version.split()[0], argv)
     log.info("plugin dir: %s", PLUGIN_ROOT)
     if extra:
         log.info("ignoring extra arguments: %s", extra)
@@ -199,11 +199,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             return _main(args)
     except Cancelled:
         log.info("cancelled by the user; the board was not changed")
-        _notify("Silk Placer", tr("Cancelled. The board was not changed."))
+        _notify("Auto Silkscreen", tr("Cancelled. The board was not changed."))
         return 0
     except Exception as e:
         log.exception("FAILED: %s", e)
-        _notify("Silk Placer", tr("Something went wrong: {error}\n\nDetails: {path}",
+        _notify("Auto Silkscreen", tr("Something went wrong: {error}\n\nDetails: {path}",
                                  error=e, path=PLUGIN_ROOT / "last_run.log"), error=True)
         return 3
 
@@ -242,7 +242,7 @@ def _main(args) -> int:
         elif args.scope == "selection":
             msg = N_("Nothing is selected. Select a footprint, its reference text or a pad, then run this again.")
             log.error(msg)
-            _notify("Silk Placer", tr(msg))
+            _notify("Auto Silkscreen", tr(msg))
             return 2
     log.info("scope: %s", "selection" if only else "whole board")
 
@@ -281,7 +281,7 @@ def _main(args) -> int:
             summary += "\n\n" + tr("Menu → Unplaced references… goes through them one by one and selects "
                                     "what blocks them on the board.")
     from .kicad_io import write_warning
-    _notify("Silk Placer", summary + write_warning() + "\n\n"
+    _notify("Auto Silkscreen", summary + write_warning() + "\n\n"
             + tr("Log: {path}", path=PLUGIN_ROOT / "last_run.log"))
     return 1 if result.violations else 0
 
@@ -313,7 +313,7 @@ def write_failure_report(path: Path, model, placements, selected: int) -> None:
 def failures_main(argv: Optional[List[str]] = None) -> int:
     """Unplaced references: list last run's unplaced refs; picking one selects it and its
     blockers in KiCad."""
-    ap = argparse.ArgumentParser(prog="silk_placer failures")
+    ap = argparse.ArgumentParser(prog="auto_silkscreen failures")
     ap.add_argument("--report", help="failure report (default: last run's)")
     ap.add_argument("--socket")
     ap.add_argument("--token")
@@ -326,11 +326,11 @@ def failures_main(argv: Optional[List[str]] = None) -> int:
     path = Path(args.report) if args.report else PLUGIN_ROOT / FAILURES_FILE
     try:
         if not path.exists():
-            _notify("Silk Placer", tr("Nothing has been placed yet. Run “Auto-place references” first."))
+            _notify("Auto Silkscreen", tr("Nothing has been placed yet. Run “Auto-place references” first."))
             return 0
         data = json.loads(path.read_text(encoding="utf-8"))
         if not data.get("items"):
-            _notify("Silk Placer", tr("The last run found a position for every reference."))
+            _notify("Auto Silkscreen", tr("The last run found a position for every reference."))
             return 0
         from .gui import run_failures_dialog
         from .kicad_io import FootprintSelector, connect
@@ -339,7 +339,7 @@ def failures_main(argv: Optional[List[str]] = None) -> int:
         return run_failures_dialog(data, selector)
     except Exception as e:
         log.exception("FAILED: %s", e)
-        _notify("Silk Placer", tr("Could not open the list of unplaced references: {error}", error=e), error=True)
+        _notify("Auto Silkscreen", tr("Could not open the list of unplaced references: {error}", error=e), error=True)
         return 3
 
 
@@ -376,7 +376,7 @@ def failure_summary(failed, cfg) -> str:
 # ---------------------------------------------------------------------------
 
 def settings_main(argv: Optional[List[str]] = None) -> int:
-    ap = argparse.ArgumentParser(prog="silk_placer settings")
+    ap = argparse.ArgumentParser(prog="auto_silkscreen settings")
     ap.add_argument("--project-dir", help="edit this project's settings (default: ask KiCad)")
     ap.add_argument("--socket")
     ap.add_argument("--token")
@@ -386,7 +386,7 @@ def settings_main(argv: Optional[List[str]] = None) -> int:
     if not args.log and PLUGIN_MODE:
         args.log = str(PLUGIN_ROOT / "last_settings.log")
     _setup(args)
-    log.info("silk_placer %s settings  plugin dir: %s", __version__, PLUGIN_ROOT)
+    log.info("auto_silkscreen %s settings  plugin dir: %s", __version__, PLUGIN_ROOT)
     try:
         project_dir, name = (Path(args.project_dir), Path(args.project_dir).name) if args.project_dir \
             else _ask_kicad_for_project(args)
@@ -395,12 +395,12 @@ def settings_main(argv: Optional[List[str]] = None) -> int:
             from .gui import run_settings_dialog
         except ImportError as e:
             log.error("wxPython not available: %s", e)
-            _notify("Silk Placer", tr("wxPython was not found, so the window can't open."), error=True)
+            _notify("Auto Silkscreen", tr("wxPython was not found, so the window can't open."), error=True)
             return 4
         return run_settings_dialog(SettingsStore(PLUGIN_ROOT, project_dir), name)
     except Exception as e:
         log.exception("FAILED: %s", e)
-        _notify("Silk Placer", tr("The settings window failed: {error}", error=e), error=True)
+        _notify("Auto Silkscreen", tr("The settings window failed: {error}", error=e), error=True)
         return 3
 
 
@@ -425,7 +425,7 @@ def _ask_kicad_for_project(args):
 # ---------------------------------------------------------------------------
 
 def restore_main(argv: Optional[List[str]] = None) -> int:
-    ap = argparse.ArgumentParser(prog="silk_placer restore")
+    ap = argparse.ArgumentParser(prog="auto_silkscreen restore")
     ap.add_argument("--no-dialog", action="store_true", help="restore everything found, no questions")
     ap.add_argument("--include-masked", action="store_true",
                     help="also restore parts whose pads are all covered by solder mask (net ties)")
@@ -443,16 +443,16 @@ def restore_main(argv: Optional[List[str]] = None) -> int:
     if not args.log and PLUGIN_MODE:
         args.log = str(PLUGIN_ROOT / "last_restore.log")
     _setup(args)
-    log.info("silk_placer %s restore  args=%s", __version__, argv)
+    log.info("auto_silkscreen %s restore  args=%s", __version__, argv)
     try:
         return _restore(args)
     except progress.Cancelled:
         log.info("cancelled by the user")
-        _notify("Silk Placer", tr("Cancelled. The board was not changed."))
+        _notify("Auto Silkscreen", tr("Cancelled. The board was not changed."))
         return 0
     except Exception as e:
         log.exception("FAILED: %s", e)
-        _notify("Silk Placer", tr("Could not restore the references: {error}", error=e), error=True)
+        _notify("Auto Silkscreen", tr("Could not restore the references: {error}", error=e), error=True)
         return 3
 
 
@@ -472,14 +472,14 @@ def _restore(args) -> int:
         if sel:
             scope = sel
         elif args.scope == "selection":
-            _notify("Silk Placer", tr("No footprint or reference is selected."))
+            _notify("Auto Silkscreen", tr("No footprint or reference is selected."))
             return 2
     items, fps = find_references_to_restore(board, scope)
     log.info("scope: %s; found %d references to restore: %s",
              f"selection ({len(scope)})" if scope else "whole board", len(items),
              ", ".join(f"{it.ref}[{it.layer or 'hidden'}]" for it in items[:40]))
     if not items:
-        _notify("Silk Placer", tr("Nothing to restore: every reference in scope is visible and on the silkscreen."))
+        _notify("Auto Silkscreen", tr("Nothing to restore: every reference in scope is visible and on the silkscreen."))
         return 0
 
     if args.no_dialog:
@@ -490,7 +490,7 @@ def _restore(args) -> int:
             from .gui import run_restore_dialog
         except ImportError as e:
             log.error("wxPython not available: %s", e)
-            _notify("Silk Placer", tr("wxPython was not found, so the window can't open."), error=True)
+            _notify("Auto Silkscreen", tr("wxPython was not found, so the window can't open."), error=True)
             return 4
         res = run_restore_dialog(items, scope_text=scope_name(len(scope or ())))
         if res is None:
@@ -517,7 +517,7 @@ def _restore(args) -> int:
                 restore_reference(reader.footprints[uid], by_uid[uid].side)
         pcfg = copy.deepcopy(cfg)
         pcfg.sides = ["top", "bottom"]
-        with progress_ui("Silk Placer", tr("Placing the restored references…")):
+        with progress_ui("Auto Silkscreen", tr("Placing the restored references…")):
             result = run(model, pcfg, uids)
         log.info(result.report())
         n = apply_placements(board, reader.footprints, {p.ref: p for p in model.parts},
@@ -530,7 +530,7 @@ def _restore(args) -> int:
     else:
         n = restore_references(board, fps, chosen)
     log.info("restored %d references in %.1fs (one undo step)", n, time.perf_counter() - t0)
-    _notify("Silk Placer", tr("Restored to the silkscreen and made visible: {n}", n=len(chosen))
+    _notify("Auto Silkscreen", tr("Restored to the silkscreen and made visible: {n}", n=len(chosen))
             + placed_info + write_warning() + "\n" + tr("Ctrl+Z undoes all of it in one step."))
     return 0
 
@@ -540,7 +540,7 @@ def _restore(args) -> int:
 # ---------------------------------------------------------------------------
 
 def menu_main_entry(argv: Optional[List[str]] = None) -> int:
-    ap = argparse.ArgumentParser(prog="silk_placer menu")
+    ap = argparse.ArgumentParser(prog="auto_silkscreen menu")
     ap.add_argument("--socket")
     ap.add_argument("--token")
     ap.add_argument("--log", metavar="FILE")
@@ -549,13 +549,13 @@ def menu_main_entry(argv: Optional[List[str]] = None) -> int:
     if not args.log and PLUGIN_MODE:
         args.log = str(PLUGIN_ROOT / "last_menu.log")
     _setup(args)
-    log.info("silk_placer %s menu", __version__)
+    log.info("auto_silkscreen %s menu", __version__)
     try:
         from .kicad_io import connect
         from .menu import menu_main
     except ImportError as e:
         log.exception("menu unavailable: %s", e)
-        _notify("Silk Placer", tr("Could not open the menu: {error}", error=e), error=True)
+        _notify("Auto Silkscreen", tr("Could not open the menu: {error}", error=e), error=True)
         return 4
     extra = []
     if args.socket:
@@ -572,5 +572,5 @@ def menu_main_entry(argv: Optional[List[str]] = None) -> int:
         return menu_main(runners, PLUGIN_ROOT, lambda: connect(args.socket, args.token))
     except Exception as e:
         log.exception("FAILED: %s", e)
-        _notify("Silk Placer", tr("The menu failed: {error}", error=e), error=True)
+        _notify("Auto Silkscreen", tr("The menu failed: {error}", error=e), error=True)
         return 3

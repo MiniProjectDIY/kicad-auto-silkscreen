@@ -1,16 +1,18 @@
 """Build a KiCad Plugin and Content Manager (PCM) package.
 
-    python tools/build_pcm.py            # -> release/silk-placer-pcm-<version>.zip
+    python tools/build_pcm.py            # -> release/auto-silkscreen-pcm-<version>.zip
 
 Archive layout expected by PCM "Install from File...":
-    metadata.json          package metadata (PCM schema v1)
+    metadata.json          package metadata (PCM schema v2, also valid as v1)
     plugins/               copied to <KiCad>/<ver>/3rdparty/plugins/<identifier>/
         plugin.json        IPC plugin manifest
-        everything in src/, plus the READMEs
+        everything in src/, plus the READMEs and the license
     resources/icon.png     64x64 icon shown in the PCM
 
 If `jsonschema` is installed (it comes with kicad-python) and the KiCad schemas
 are found in tools/schemas/, both manifests are validated before zipping.
+tests/test_package.py checks the rest of the rules for KiCad's official addon
+repository, tools/pcm_submit.py prepares the files for it.
 """
 
 from __future__ import annotations
@@ -25,32 +27,36 @@ SRC = ROOT / "src"              # exactly what KiCad gets as the plugin folder
 RELEASE = ROOT / "release"
 sys.path.insert(0, str(SRC))
 
-from silk_placer import __version__  # noqa: E402
+from auto_silkscreen import __version__  # noqa: E402
 
-IDENTIFIER = "io.github.bi.silk-placer"
+OWNER = "MiniProjectDIY"
+REPO = f"https://github.com/{OWNER}/kicad-auto-silkscreen"
+IDENTIFIER = "com.github.miniprojectdiy.kicad-auto-silkscreen"   # can't change once it is in KiCad's repository
 
 METADATA = {
-    "$schema": "https://go.kicad.org/pcm/schemas/v1",
-    "name": "Silk Placer",
+    "$schema": "https://go.kicad.org/pcm/schemas/v2",
+    "name": "Auto Silkscreen",
     "description": "Auto-place silkscreen reference designators around courtyards (IPC API)",
     "description_full": (
         "Places reference designators next to their courtyard: top first, then left, right, "
         "bottom. Avoids pads, vias, courtyards, existing silkscreen, other references and the "
         "board edge. All changes are applied as a single undo step.\n\n"
-        "Requires KiCad 9.0.1+ with Preferences > Plugins > Enable KiCad API server."
+        "References that were hidden or moved to another layer can be brought back to the silkscreen. "
+        "The interface is in English, with Simplified Chinese as an option in the settings.\n\n"
+        "Requires KiCad 10 with Preferences > Plugins > Enable KiCad API server turned on."
     ),
     "identifier": IDENTIFIER,
     "type": "plugin",
-    "author": {"name": "BI", "contact": {}},
+    "author": {"name": OWNER, "contact": {"github": f"https://github.com/{OWNER}"}},
     "license": "MIT",
-    "resources": {},
+    "resources": {"homepage": REPO, "issues": f"{REPO}/issues"},
     "tags": ["silkscreen", "placement", "pcb"],
-    "keep_on_update": ["config\\.json$"],
+    "keep_on_update": ["/config\\.json$"],      # settings for all projects
     "versions": [
         {
             "version": __version__,
-            "status": "development",
-            "kicad_version": "9.0",
+            "status": "testing",
+            "kicad_version": "10.0",
             "runtime": "ipc",
         }
     ],
@@ -64,7 +70,7 @@ PLUGIN_FILES = [
     "icon-restore-24.png", "icon-restore-48.png",
 ]
 
-DOCS = ["README.md", "README.zh-CN.md"]
+DOCS = ["README.md", "README.zh-CN.md", "LICENSE"]
 
 
 def validate(metadata: dict) -> None:
@@ -74,7 +80,8 @@ def validate(metadata: dict) -> None:
         print("jsonschema not installed; skipping schema validation")
         return
     schemas = ROOT / "tools" / "schemas"
-    checks = [("pcm.v1.schema.json", metadata),
+    checks = [("pcm.v2.schema.json", metadata),
+              ("pcm.v1.schema.json", metadata),
               ("api.v1.schema.json", json.loads((SRC / "plugin.json").read_text("utf-8")))]
     for name, doc in checks:
         path = schemas / name
@@ -85,10 +92,10 @@ def validate(metadata: dict) -> None:
         print(f"{name}: OK")
 
 
-def build() -> Path:
+def build(folder: Path = RELEASE) -> Path:
     validate(METADATA)
-    RELEASE.mkdir(exist_ok=True)
-    out = RELEASE / f"silk-placer-pcm-{__version__}.zip"
+    folder.mkdir(exist_ok=True)
+    out = folder / f"auto-silkscreen-pcm-{__version__}.zip"
 
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("metadata.json", json.dumps(METADATA, indent=2, ensure_ascii=False))
@@ -96,7 +103,7 @@ def build() -> Path:
             z.write(SRC / name, f"plugins/{name}")
         for name in DOCS:
             z.write(ROOT / name, f"plugins/{name}")
-        for f in sorted((SRC / "silk_placer").rglob("*")):
+        for f in sorted((SRC / "auto_silkscreen").rglob("*")):
             if f.suffix in (".py", ".json"):
                 z.write(f, "plugins/" + f.relative_to(SRC).as_posix())
         z.write(SRC / "icon-64.png", "resources/icon.png")

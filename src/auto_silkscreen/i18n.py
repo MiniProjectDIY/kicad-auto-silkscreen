@@ -17,7 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Dict
 
-log = logging.getLogger("silk_placer")
+log = logging.getLogger("auto_silkscreen")
 
 DEFAULT = "en"
 LOCALES = Path(__file__).with_name("locales")

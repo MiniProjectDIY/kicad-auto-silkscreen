@@ -20,9 +20,9 @@ from kipy.geometry import Box2, Vector2  # noqa: E402
 from kipy.proto.board.board_types_pb2 import BoardLayer as L, PadType  # noqa: E402
 from kipy.proto.common.types.enums_pb2 import HorizontalAlignment  # noqa: E402
 
-from silk_placer import PlacerConfig, run  # noqa: E402
-from silk_placer.kicad_io import KiCadReader, apply_placements  # noqa: E402
-from silk_placer.model import ObstacleKind, Side  # noqa: E402
+from auto_silkscreen import PlacerConfig, run  # noqa: E402
+from auto_silkscreen.kicad_io import KiCadReader, apply_placements  # noqa: E402
+from auto_silkscreen.model import ObstacleKind, Side  # noqa: E402
 
 mm = Vector2.from_xy_mm
 
@@ -175,8 +175,8 @@ def test_text_measure_fallback_without_client():
 
 from kipy.board_types import Field  # noqa: E402
 
-from silk_placer import cli  # noqa: E402
-from silk_placer import kicad_io  # noqa: E402
+from auto_silkscreen import cli  # noqa: E402
+from auto_silkscreen import kicad_io  # noqa: E402
 
 
 class SelBoard(FakeBoard):
@@ -212,7 +212,7 @@ def _plugin_env(monkeypatch, tmp_path, board):
     monkeypatch.setattr(kicad_io, "connect", lambda *a, **k: K())
     monkeypatch.setattr(cli, "PLUGIN_MODE", True)
     monkeypatch.setattr(cli, "PLUGIN_ROOT", tmp_path)
-    monkeypatch.setenv("SILK_PLACER_NO_DIALOG", "1")
+    monkeypatch.setenv("AUTO_SILKSCREEN_NO_DIALOG", "1")
 
 
 def test_plugin_run_selected_field_moves_only_that_ref(monkeypatch, tmp_path):
@@ -253,7 +253,7 @@ def test_project_config_overrides_plugin_config(monkeypatch, tmp_path):
     import json
     proj = tmp_path / "proj"
     proj.mkdir()
-    (proj / "silk_placer.json").write_text(json.dumps({"avoid_vias": False}), "utf-8-sig")
+    (proj / "auto_silkscreen.json").write_text(json.dumps({"avoid_vias": False}), "utf-8-sig")
     (tmp_path / "config.json").write_text(json.dumps({"orientation": "horizontal"}), "utf-8")
 
     fp = make_chip("R1", 5, 5)
@@ -266,7 +266,7 @@ def test_project_config_overrides_plugin_config(monkeypatch, tmp_path):
 
     assert cli.main([]) == 0
     logtxt = (tmp_path / "last_run.log").read_text("utf-8")
-    assert "silk_placer.json" in logtxt and "config.json" in logtxt
+    assert "auto_silkscreen.json" in logtxt and "config.json" in logtxt
     assert "avoid_vias=False orientation=horizontal" in logtxt
     y = fp.reference_field.text.position.y / 1e6
     assert y < 5 - 0.75 and abs(y - 3.6) < 0.8      # label went on top, over the via
@@ -319,7 +319,7 @@ def test_all_flag_ignores_selection(monkeypatch, tmp_path):
 
 
 def test_menu_dispatches_choice(monkeypatch, tmp_path):
-    from silk_placer import menu
+    from auto_silkscreen import menu
     fps = [make_chip("R1", 5, 5), make_chip("R2", 5, 9)]
     board = SelBoard(fps, shapes=board_with_edges([]).shapes, selection=[_field_copy(fps[0], True)])
     _plugin_env(monkeypatch, tmp_path, board)
@@ -491,12 +491,12 @@ def test_tht_pad_opening_on_one_side_only():
 
 
 def test_courtyard_intrusion_default_allows_a_little_overlap():
-    from silk_placer.geometry import Rect
-    from silk_placer.strategies.base import CollisionChecker
-    from silk_placer.model import BoardModel, Obstacle
+    from auto_silkscreen.geometry import Rect
+    from auto_silkscreen.strategies.base import CollisionChecker
+    from auto_silkscreen.model import BoardModel, Obstacle
     crt = Rect(0, 0, 2, 1)
     m = BoardModel(parts=[], obstacles=[Obstacle(crt, ObstacleKind.COURTYARD, Side.TOP, "X")])
-    from silk_placer.spatial import GridIndex
+    from auto_silkscreen.spatial import GridIndex
     idx = GridIndex(); idx.insert(crt, m.obstacles[0])
     chk = CollisionChecker(m, PlacerConfig(), idx)
     assert chk.check(Rect(-1, 0.8, 1, 1.8), Side.TOP) is None        # 0.2 mm into the courtyard: ok
@@ -560,7 +560,7 @@ def test_restore_nothing_to_do(monkeypatch, tmp_path):
 
 def test_footprint_selector_selects_by_uid():
     from types import SimpleNamespace as NS
-    from silk_placer.kicad_io import FootprintSelector
+    from auto_silkscreen.kicad_io import FootprintSelector
 
     class Board:
         def __init__(self):
@@ -584,7 +584,7 @@ def test_footprint_selector_selects_by_uid():
 
 def test_footprint_selector_zooms_to_selection_with_fallback():
     from types import SimpleNamespace as NS
-    from silk_placer.kicad_io import FootprintSelector
+    from auto_silkscreen.kicad_io import FootprintSelector
 
     class Board:
         fps = [NS(id=NS(value="a"))]
@@ -621,7 +621,7 @@ def test_commits_name_the_document_for_multi_editor_sessions():
     from types import SimpleNamespace as NS
     from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
     from kipy.proto.common.types import base_types_pb2 as bt
-    from silk_placer import kicad_io
+    from auto_silkscreen import kicad_io
 
     doc = bt.DocumentSpecifier()
     doc.type = bt.DocumentType.DOCTYPE_PCB
@@ -668,7 +668,7 @@ def test_failed_whole_footprint_update_is_closed_not_dropped():
     pytest.importorskip("kipy")
     from types import SimpleNamespace as NS
     from kipy.proto.common.types import base_types_pb2 as bt
-    from silk_placer import kicad_io
+    from auto_silkscreen import kicad_io
     sent = []
 
     class Client:
@@ -710,7 +710,7 @@ def test_item_types_newer_than_kipy_are_kept_as_is():
     NotImplementedError and the whole board was unreadable."""
     from kipy.proto.common.types import base_types_pb2 as bt
     value = bt.KIID(value="point-1").SerializeToString()
-    proto = _with_unknown_item(make_chip("R1", 5, 5), "kiapi.board.types.SilkPlacerTestItem", value)
+    proto = _with_unknown_item(make_chip("R1", 5, 5), "kiapi.board.types.AutoSilkscreenTestItem", value)
 
     kicad_io.tolerate_unknown_items()
     kicad_io.tolerate_unknown_items()                              # harmless when repeated
@@ -719,7 +719,7 @@ def test_item_types_newer_than_kipy_are_kept_as_is():
     assert model.part_by_ref("R1").courtyard.w == pytest.approx(3.05, abs=0.01)
 
     # written back as a whole footprint, the item is still there, unchanged
-    sent = [i for i in fp.proto.definition.items if i.type_url.endswith("SilkPlacerTestItem")]
+    sent = [i for i in fp.proto.definition.items if i.type_url.endswith("AutoSilkscreenTestItem")]
     assert [i.value for i in sent] == [value]
     assert len(fp.proto.definition.items) == len(proto.definition.items)
 
@@ -728,7 +728,7 @@ def test_write_back_check_covers_unknown_items():
     from kipy.proto.common.types import base_types_pb2 as bt
     kicad_io.tolerate_unknown_items()
     fps = [FootprintInstance(proto=_with_unknown_item(
-        make_chip("R1", 5, 5), "kiapi.board.types.SilkPlacerTestItem",
+        make_chip("R1", 5, 5), "kiapi.board.types.AutoSilkscreenTestItem",
         bt.KIID(value=v).SerializeToString())) for v in ("a", "b")]
     before = kicad_io._snapshot(fps[:1])
     assert list(before) == ["uid-R1"]                              # the snapshot isn't cut short
@@ -757,7 +757,7 @@ def test_write_back_check_logs_changes_outside_the_reference_field(caplog, monke
             if fp.reference_field.text.value == "R2":
                 fp.proto.description_field.text.text.text = "changed by the server"
     board.update_items = lossy_update
-    with caplog.at_level(logging.INFO, logger="silk_placer"):
+    with caplog.at_level(logging.INFO, logger="auto_silkscreen"):
         _resize_all(board, by_uid)
     text = "\n".join(r.getMessage() for r in caplog.records)
     assert "footprint R2: other data changed" in text and "description" in text

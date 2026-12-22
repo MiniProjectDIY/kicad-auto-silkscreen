@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from silk_placer.cli import restore_main  # noqa: E402
+from auto_silkscreen.cli import restore_main  # noqa: E402
 
 if __name__ == "__main__":
     sys.exit(restore_main(sys.argv[1:]))

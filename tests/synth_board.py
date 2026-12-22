@@ -1,7 +1,7 @@
 """Synthetic test board, built directly as a BoardModel (no KiCad needed).
 
     python tests/synth_board.py demo_board.json
-    python -m silk_placer --from-snapshot demo_board.json --preview demo.svg
+    python -m auto_silkscreen --from-snapshot demo_board.json --preview demo.svg
 """
 
 from __future__ import annotations
@@ -12,8 +12,8 @@ from typing import List
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from silk_placer.geometry import Rect, polyline_pieces  # noqa: E402
-from silk_placer.model import BoardModel, Obstacle, ObstacleKind, Part, Side  # noqa: E402
+from auto_silkscreen.geometry import Rect, polyline_pieces  # noqa: E402
+from auto_silkscreen.model import BoardModel, Obstacle, ObstacleKind, Part, Side  # noqa: E402
 
 TEXT_H = 0.8          # text height (mm)
 CHAR_W = 0.72         # rough advance per char at 0.8 mm

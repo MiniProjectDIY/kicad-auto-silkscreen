@@ -1,7 +1,7 @@
 """Debug preview: render a board model + placements as SVG.
 
 Handy when iterating on a strategy offline:
-    python -m silk_placer --from-snapshot board.json --preview out.svg
+    python -m auto_silkscreen --from-snapshot board.json --preview out.svg
 """
 
 from __future__ import annotations

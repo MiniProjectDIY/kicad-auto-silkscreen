@@ -15,7 +15,8 @@ from typing import Dict, List
 from .i18n import available
 
 
-PROJECT_CONFIG_NAME = "silk_placer.json"   # per-project overrides, next to the .kicad_pro
+PROJECT_CONFIG_NAME = "auto_silkscreen.json"   # per-project overrides, next to the .kicad_pro
+OLD_PROJECT_CONFIG_NAME = "silk_placer.json"   # the same up to version 0.18.1
 
 
 def read_json(path) -> dict:

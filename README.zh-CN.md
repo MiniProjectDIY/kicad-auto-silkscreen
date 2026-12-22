@@ -1,4 +1,4 @@
-# Silk Placer — KiCad 丝印位号自动摆放
+# Auto Silkscreen — KiCad 丝印位号自动摆放
 
 [English](README.md) | **中文**
 
@@ -6,13 +6,16 @@
 优先放在 courtyard 上方，其次左、右、下；避开焊盘、过孔、其他元件 courtyard、
 已有丝印、其他位号和板框。所有改动作为**一次撤销步骤**提交，Ctrl+Z 可整体回退。
 
-> 状态：已在 KiCad 10.0.9 上用真实的板子（231 个封装）测试过，KiCad 9 还没有试过。
+> 状态：已在 Windows 的 KiCad 10.0.9 上用真实的板子（231 个封装）测试过，还没有在 Linux 和 macOS 的 KiCad 里试过。
 > 第一次使用前请备份 PCB，或者先用 `--dry-run --preview` 看效果。
 
 ## 环境要求
 
-- KiCad 9.0.1 及以上（推荐 10.x），在 **首选项 → 插件 → 启用 KiCad API 服务器**
-- Python 3.9+，`kicad-python >= 0.4`
+- KiCad 10，在 **首选项 → 插件 → 启用 KiCad API 服务器**
+- Python 3.9+，`kicad-python >= 0.8`
+
+0.18.1 及更早的版本叫 Silk Placer。KiCad 会把新名字当成另一个插件：如果设置过「所有工程」，先把旧插件文件夹里的
+`config.json` 复制到新的，再在插件和内容管理器里卸载 Silk Placer。
 
 ## 两种用法
 
@@ -21,16 +24,16 @@
 **推荐：插件和内容管理器安装**
 
 1. KiCad 主窗口 → 插件和内容管理器 → 「从文件安装…」，选
-   GitHub Release 里的 `silk-placer-pcm-<版本>.zip`（不是源码 zip）。也可以自己打包：
+   GitHub Release 里的 `auto-silkscreen-pcm-<版本>.zip`（不是源码 zip）。也可以自己打包：
    `python tools/build_pcm.py`，生成在 `release/` 里。
 2. 重启 PCB 编辑器。KiCad 会在后台建虚拟环境并安装 `requirements.txt`，第一次可能要等一会儿。
 
 **或者手动安装**：把 `src/` 里的内容复制到插件目录下的一个子文件夹：
-- Windows：`文档\KiCad\<版本>\plugins\silk-placer\`
-- macOS：`~/Documents/KiCad/<版本>/plugins/silk-placer/`
-- Linux：`~/.local/share/KiCad/<版本>/plugins/silk-placer/`
+- Windows：`文档\KiCad\<版本>\plugins\auto-silkscreen\`
+- macOS：`~/Documents/KiCad/<版本>/plugins/auto-silkscreen/`
+- Linux：`~/.local/share/KiCad/<版本>/plugins/auto-silkscreen/`
 
-装好后工具栏上只有一个 **Silk Placer** 按钮，点击后在鼠标处弹出菜单：
+装好后工具栏上只有一个 **Auto Silkscreen** 按钮，点击后在鼠标处弹出菜单：
 
 - **自动摆放位号**
 - **还原位号丝印…**（见下文）
@@ -61,24 +64,24 @@ KiCad 打开 PCB 并开启 API 服务器后：
 
 ```bash
 pip install kicad-python
-cd kicad-silk-placer/src
+cd kicad-auto-silkscreen/src
 
-python -m silk_placer --dry-run --preview out.svg   # 只计算，出 SVG 预览，不改板
-python -m silk_placer                               # 有选中只处理选中的，否则全板
-python -m silk_placer --all                         # 忽略选中，处理全板
-python -m silk_placer --selection                   # 必须有选中，否则报错
-python -m silk_placer --dump board.json             # 导出板子快照，用于离线调算法
+python -m auto_silkscreen --dry-run --preview out.svg   # 只计算，出 SVG 预览，不改板
+python -m auto_silkscreen                               # 有选中只处理选中的，否则全板
+python -m auto_silkscreen --all                         # 忽略选中，处理全板
+python -m auto_silkscreen --selection                   # 必须有选中，否则报错
+python -m auto_silkscreen --dump board.json             # 导出板子快照，用于离线调算法
 ```
 
 离线（不需要 KiCad）：
 
 ```bash
-cd kicad-silk-placer
+cd kicad-auto-silkscreen
 python tests/synth_board.py demo.json               # 生成合成测试板
 python -m pytest -q tests                           # 窗口的测试需要 wxPython（Linux 下用 xvfb-run）
 
 cd src
-python -m silk_placer --from-snapshot ../demo.json --preview out.svg
+python -m auto_silkscreen --from-snapshot ../demo.json --preview out.svg
 ```
 
 常用参数：`--config FILE`、`--ignore-vias`、`--side top|bottom|both`、`--orientation follow|auto|horizontal|keep`、
@@ -179,7 +182,8 @@ Solder Mask/Paste）。板子设置通过读取板文件文本获得（IPC API �
 
 1. 内置默认值
 2. 插件目录的 `config.json`：所有工程（PCM 更新插件时会保留它）
-3. 工程目录的 `silk_placer.json`（和 `.kicad_pro` 放一起）：只对这块板
+3. 工程目录的 `auto_silkscreen.json`（和 `.kicad_pro` 放一起）：只对这块板。0.19.0 之前的 `silk_placer.json`
+   仍然有效，下次保存设置时会换成新文件
 4. 命令行参数，如 `--ignore-vias`、`--orientation`
 
 命令行 `--config FILE` 会替代第 2、3 层。拼错的键会直接报错。窗口里没有的项
@@ -227,7 +231,7 @@ Solder Mask/Paste）。板子设置通过读取板文件文本获得（IPC API �
 
 两个脚本只用 Python 标准库。Windows 上如果 `python` 打不开，换成 `py`。
 
-只打包，生成 `release/silk-placer-pcm-<版本>.zip`，用于「从文件安装…」：
+只打包，生成 `release/auto-silkscreen-pcm-<版本>.zip`，用于「从文件安装…」：
 
 ```bash
 python tools/build_pcm.py
@@ -235,7 +239,7 @@ python tools/build_pcm.py
 
 发布到 GitHub Release（需要 git 和 `gh`，先运行一次 `gh auth login`）：
 
-1. 改 `src/silk_placer/__init__.py` 里的 `__version__`，提交并推送
+1. 改 `src/auto_silkscreen/__init__.py` 里的 `__version__`，提交并推送
 2. `python tools/release.py`：检查并打包，不改动 GitHub，会列出还差什么
 3. `python tools/release.py --publish`：创建 Release `v<版本>` 并附上安装包
 
@@ -244,6 +248,21 @@ python tools/build_pcm.py
 装了 `jsonschema` 时会按 KiCad 的 schema 校验清单。
 
 `release/` 不进 git，发布过的安装包都附在 GitHub Release 上。
+
+### 提交到 KiCad 官方仓库
+
+插件和内容管理器默认列出的是 https://gitlab.com/kicad/addons/metadata 里的插件。能自动检查的
+[规则](https://dev-docs.kicad.org/en/addons/) 都在 `tests/test_package.py` 里；另外 GitHub 仓库必须公开，并打开 Issues。
+每个版本的步骤：
+
+1. 发布 GitHub Release（见上文）
+2. 在 GitLab 上 fork 元数据仓库，clone 下来，新建一个分支（不要用 `main`，否则有些检查不起作用）
+3. `python tools/pcm_submit.py --to <clone 的文件夹>`：下载已发布的安装包，把 `metadata.json` 和图标写到
+   `packages/com.github.miniprojectdiy.kicad-auto-silkscreen/`
+4. 提交并推送。GitLab 流水线通过后，`build` 任务的日志里有一个临时仓库的地址：加到插件和内容管理器里，从那里安装试用
+5. 提交合并请求
+
+官方仓库里的安装包不能再改，每次修复都要发新版本。
 
 ## 代码结构与扩展接口
 
@@ -254,7 +273,7 @@ src/                   KiCad 里插件目录的全部内容
   menu.py, place.py, restore.py, settings.py   插件动作的入口（只有 menu 默认显示按钮）
   main.py              通用入口
   requirements.txt, config.example.json, icon-*.png
-  silk_placer/
+  auto_silkscreen/
     geometry.py        Rect、旋转、线段/圆弧离散（纯几何，无依赖）
     model.py           BoardModel / Part / Obstacle / Placement，可存取 JSON 快照
     spatial.py         SpatialIndex 接口 + GridIndex 实现（可换 R-tree）
@@ -276,14 +295,15 @@ tests/
 tools/
   build_pcm.py         打 PCM 安装包，并按 KiCad 官方 schema 校验 metadata.json 和 plugin.json
   release.py           检查、打包并创建 GitHub Release
-  schemas/             KiCad 的 pcm.v1 / api.v1 schema
+  pcm_submit.py        生成提交到 KiCad 官方仓库的文件
+  schemas/             KiCad 的 pcm.v1 / pcm.v2 / api.v1 schema
 release/               打好的安装包（不进 git）
 ```
 
 ### 新增一种语言
 
 代码里的界面文字一律写英文（`tr("…")`），英文原文就是翻译的键。把
-`src/silk_placer/locales/zh_CN.json` 复制成 `<语言代码>.json`，`name` 改成该语言自己的名称，再翻译各条的值，
+`src/auto_silkscreen/locales/zh_CN.json` 复制成 `<语言代码>.json`，`name` 改成该语言自己的名称，再翻译各条的值，
 设置窗口里就会出现这个语言。`tests/test_i18n.py` 会列出漏翻的和不再使用的条目。
 
 ### 新增一个算法
@@ -293,7 +313,7 @@ release/               打好的安装包（不进 git）
 复检所有重叠，适合做回归测试。
 
 ```python
-# src/silk_placer/strategies/my_strategy.py
+# src/auto_silkscreen/strategies/my_strategy.py
 from .base import PlacementStrategy, register
 from .rule_based import RingCandidateGenerator
 
@@ -320,3 +340,7 @@ class AnnealStrategy(PlacementStrategy):
 - 文字落在板内开槽**内部**不会被识别（只检查开槽边线）。
 - 规则区域（rule area）、尺寸标注、丝印层上的铺铜还没作为障碍物。
 - 找不到位置时还不会尝试缩小字号。
+
+## 许可证
+
+[MIT](LICENSE)

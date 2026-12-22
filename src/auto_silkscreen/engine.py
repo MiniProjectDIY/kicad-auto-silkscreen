@@ -27,7 +27,7 @@ from .rows import place_rows
 from .spatial import GridIndex
 from .strategies import CollisionChecker, LegibilityChecker, PlacementContext, get_strategy
 
-log = logging.getLogger("silk_placer")
+log = logging.getLogger("auto_silkscreen")
 
 MAX_ITEM_MM = 1000.0     # anything bigger than 1 m is treated as bogus data
 FAR_MARGIN_MM = 50.0     # obstacles this far outside the board are irrelevant

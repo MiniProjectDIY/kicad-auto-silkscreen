@@ -30,7 +30,7 @@ from ..geometry import Rect, norm_angle
 from ..model import Part, Placement
 from .base import Candidate, PlacementContext, PlacementStrategy, register, summarize_reasons
 
-log = logging.getLogger("silk_placer")
+log = logging.getLogger("auto_silkscreen")
 
 # unit normal of each direction in KiCad's Y-down frame
 DIRECTIONS: Dict[str, Tuple[int, int]] = {

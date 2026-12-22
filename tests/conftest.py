@@ -5,7 +5,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from silk_placer import i18n  # noqa: E402
+from auto_silkscreen import i18n  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

@@ -21,7 +21,7 @@ from .config import PlacerConfig
 from .i18n import N_, available, scope_name, tr
 from .settings_store import SettingsStore
 
-log = logging.getLogger("silk_placer")
+log = logging.getLogger("auto_silkscreen")
 
 HEADER = ""                  # above the pages, next to "Save to"
 GENERAL, SPACING, FONT, ADVANCED = N_("General"), N_("Spacing"), N_("Text"), N_("Advanced")
@@ -50,7 +50,7 @@ CLEAR = (-1.0, 5.0, 0.05)
 
 FIELDS: List[FieldSpec] = [
     FieldSpec("language", "Language", "choice", HEADER, "",
-              "Applies to all projects, from the next time a Silk Placer window opens.",
+              "Applies to all projects, from the next time an Auto Silkscreen window opens.",
               choices=list(available().items())),
     # ---- General -----------------------------------------------------------
     FieldSpec("avoid_vias", "Avoid vias", "bool", GENERAL, "Obstacles",
@@ -359,7 +359,7 @@ class MultiCheck(wx.Panel):
 
 class SettingsDialog(wx.Dialog):
     def __init__(self, parent, store: SettingsStore, project_name: Optional[str] = None):
-        super().__init__(parent, title=tr("Silk Placer settings"),
+        super().__init__(parent, title=tr("Auto Silkscreen settings"),
                          style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
         self.store = store
         self.has_project = store.project_file is not None
@@ -555,13 +555,13 @@ class SettingsDialog(wx.Dialog):
         if cfg.max_gap < cfg.gap:
             problems.append(tr("The largest distance can't be smaller than the first distance."))
         if problems:
-            wx.MessageBox("\n".join(problems), "Silk Placer", wx.OK | wx.ICON_WARNING, self)
+            wx.MessageBox("\n".join(problems), "Auto Silkscreen", wx.OK | wx.ICON_WARNING, self)
             return
         try:
             path, diff = self.store.save(self.scope_name(), cfg)
         except Exception as e:
             log.exception("save failed")
-            wx.MessageBox(tr("Could not save: {error}", error=e), "Silk Placer", wx.OK | wx.ICON_ERROR, self)
+            wx.MessageBox(tr("Could not save: {error}", error=e), "Auto Silkscreen", wx.OK | wx.ICON_ERROR, self)
             return
         log.info("saved %s: %s", path, diff or "(no overrides, file removed)")
         self.saved = (path, diff)
@@ -828,13 +828,13 @@ def run_failures_dialog(data: dict, selector) -> int:
 # ---------------------------------------------------------------------------
 
 class ProgressWindow:
-    """wx progress dialog fed by silk_placer.progress. Cancel raises
+    """wx progress dialog fed by auto_silkscreen.progress. Cancel raises
     progress.Cancelled out of the next update (nothing is written to the
     board before the run has finished)."""
 
     RANGE = 1000
 
-    def __init__(self, title: str = "Silk Placer", message: Optional[str] = None):
+    def __init__(self, title: str = "Auto Silkscreen", message: Optional[str] = None):
         from . import progress
         self._cancelled_exc = progress.Cancelled
         self.app = ensure_app()

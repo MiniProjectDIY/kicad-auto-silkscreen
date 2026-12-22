@@ -14,11 +14,11 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from silk_placer import cli, i18n  # noqa: E402
-from silk_placer.config import PlacerConfig  # noqa: E402
-from silk_placer.settings_store import SettingsStore  # noqa: E402
+from auto_silkscreen import cli, i18n  # noqa: E402
+from auto_silkscreen.config import PlacerConfig  # noqa: E402
+from auto_silkscreen.settings_store import SettingsStore  # noqa: E402
 
-PACKAGE = ROOT / "src" / "silk_placer"
+PACKAGE = ROOT / "src" / "auto_silkscreen"
 CHINESE = re.compile(r"[\u4e00-\u9fff]")
 LANGUAGES = [code for code in i18n.available() if code != i18n.DEFAULT]
 
@@ -93,7 +93,7 @@ def test_language_belongs_to_the_plugin_not_to_a_project(tmp_path):
     assert store.raw("plugin") == {"language": "zh_CN", "gap": 0.3}     # ... but the language for all
     assert SettingsStore(plugin).effective().language == "zh_CN"
 
-    (proj / "silk_placer.json").write_text(json.dumps({"language": "en"}), "utf-8")
+    (proj / "auto_silkscreen.json").write_text(json.dumps({"language": "en"}), "utf-8")
     assert store.effective().language == "zh_CN"                # ignored there
 
     cfg = store.effective()

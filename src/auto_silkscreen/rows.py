@@ -31,7 +31,7 @@ from .spatial import GridIndex
 from .strategies import PlacementContext, get_strategy
 from .strategies.rule_based import body_shape, gap_cost
 
-log = logging.getLogger("silk_placer")
+log = logging.getLogger("auto_silkscreen")
 
 ROW_LINK_GAP = 1.5         # mm between the courtyards of two parts in one row
 ROW_SIZE_RATIO = 1.7       # parts in a row differ at most this much in size

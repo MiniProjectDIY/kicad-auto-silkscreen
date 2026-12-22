@@ -1,4 +1,4 @@
-# Silk Placer – automatic reference designator placement for KiCad
+# Auto Silkscreen – automatic reference designator placement for KiCad
 
 **English** | [中文](README.zh-CN.md)
 
@@ -7,13 +7,17 @@ preferably above the courtyard, then left, right and below, while avoiding pads,
 parts, existing silkscreen, other references and the board edge. All changes are written as **one undo step**, so
 a single Ctrl+Z takes everything back.
 
-> Status: tested on a real board (231 footprints) with KiCad 10.0.9. KiCad 9 has not been tried yet.
+> Status: tested on a real board (231 footprints) with KiCad 10.0.9 on Windows. Not tried in KiCad on Linux or macOS yet.
 > Back up your PCB before the first run, or look at the result first with `--dry-run --preview`.
 
 ## Requirements
 
-- KiCad 9.0.1 or later (10.x recommended), with **Preferences → Plugins → Enable KiCad API server** turned on
-- Python 3.9+, `kicad-python >= 0.4`
+- KiCad 10, with **Preferences → Plugins → Enable KiCad API server** turned on
+- Python 3.9+, `kicad-python >= 0.8`
+
+Up to version 0.18.1 the plugin was called Silk Placer. KiCad sees the new name as a different plugin: if you had
+settings for all projects, first copy `config.json` from the old plugin folder to the new one, then remove Silk Placer
+in the Plugin and Content Manager.
 
 ## Two ways to use it
 
@@ -22,17 +26,17 @@ a single Ctrl+Z takes everything back.
 **Recommended: install with the Plugin and Content Manager**
 
 1. KiCad main window → Plugin and Content Manager → "Install from File…", then choose
-   `silk-placer-pcm-<version>.zip` from the GitHub release, or build it yourself
+   `auto-silkscreen-pcm-<version>.zip` from the GitHub release, or build it yourself
    (`python tools/build_pcm.py` writes it to `release/`). Don't use the source code zip.
 2. Restart the PCB editor. KiCad creates a virtual environment in the background and installs
    `requirements.txt`; the first time this can take a while.
 
 **Or install by hand**: copy the contents of `src/` into a subfolder of the plugin folder:
-- Windows: `Documents\KiCad\<version>\plugins\silk-placer\`
-- macOS: `~/Documents/KiCad/<version>/plugins/silk-placer/`
-- Linux: `~/.local/share/KiCad/<version>/plugins/silk-placer/`
+- Windows: `Documents\KiCad\<version>\plugins\auto-silkscreen\`
+- macOS: `~/Documents/KiCad/<version>/plugins/auto-silkscreen/`
+- Linux: `~/.local/share/KiCad/<version>/plugins/auto-silkscreen/`
 
-The toolbar then has a single **Silk Placer** button. It opens a menu at the mouse pointer:
+The toolbar then has a single **Auto Silkscreen** button. It opens a menu at the mouse pointer:
 
 - **Auto-place references**
 - **Restore references…** (see below)
@@ -66,24 +70,24 @@ With the PCB open in KiCad and the API server enabled:
 
 ```bash
 pip install kicad-python
-cd kicad-silk-placer/src
+cd kicad-auto-silkscreen/src
 
-python -m silk_placer --dry-run --preview out.svg   # only calculate and write an SVG preview; board unchanged
-python -m silk_placer                               # the selection if there is one, otherwise the whole board
-python -m silk_placer --all                         # ignore the selection, process the whole board
-python -m silk_placer --selection                   # requires a selection, otherwise an error
-python -m silk_placer --dump board.json             # save a board snapshot to work on the algorithm offline
+python -m auto_silkscreen --dry-run --preview out.svg   # only calculate and write an SVG preview; board unchanged
+python -m auto_silkscreen                               # the selection if there is one, otherwise the whole board
+python -m auto_silkscreen --all                         # ignore the selection, process the whole board
+python -m auto_silkscreen --selection                   # requires a selection, otherwise an error
+python -m auto_silkscreen --dump board.json             # save a board snapshot to work on the algorithm offline
 ```
 
 Offline, without KiCad:
 
 ```bash
-cd kicad-silk-placer
+cd kicad-auto-silkscreen
 python tests/synth_board.py demo.json               # generate a synthetic test board
 python -m pytest -q tests                           # the dialog tests need wxPython (on Linux: xvfb-run)
 
 cd src
-python -m silk_placer --from-snapshot ../demo.json --preview out.svg
+python -m auto_silkscreen --from-snapshot ../demo.json --preview out.svg
 ```
 
 Common options: `--config FILE`, `--ignore-vias`, `--side top|bottom|both`,
@@ -216,7 +220,8 @@ The window saves to the two JSON files below. Later layers override earlier ones
 
 1. Built-in defaults
 2. `config.json` in the plugin folder: all projects (kept when the PCM updates the plugin)
-3. `silk_placer.json` in the project folder, next to the `.kicad_pro`: only this board
+3. `auto_silkscreen.json` in the project folder, next to the `.kicad_pro`: only this board. A `silk_placer.json`
+   from before version 0.19.0, when the plugin was called Silk Placer, still works until the settings are saved again
 4. Command line options such as `--ignore-vias` or `--orientation`
 
 `--config FILE` replaces layers 2 and 3. Misspelled keys are reported as an error. Keys the window doesn't show
@@ -264,7 +269,7 @@ The window saves to the two JSON files below. Later layers override earlier ones
 
 Both scripts only need Python's standard library. If `python` doesn't start on Windows, use `py`.
 
-To only build the package for "Install from File…", `release/silk-placer-pcm-<version>.zip`:
+To only build the package for "Install from File…", `release/auto-silkscreen-pcm-<version>.zip`:
 
 ```bash
 python tools/build_pcm.py
@@ -272,7 +277,7 @@ python tools/build_pcm.py
 
 To publish a GitHub release (needs git and `gh`; run `gh auth login` once):
 
-1. Raise `__version__` in `src/silk_placer/__init__.py`, commit and push
+1. Raise `__version__` in `src/auto_silkscreen/__init__.py`, commit and push
 2. `python tools/release.py`: checks and builds without changing anything on GitHub, and lists what is missing
 3. `python tools/release.py --publish`: creates release `v<version>` with the package attached
 
@@ -283,6 +288,22 @@ installed, the manifests are checked against KiCad's schemas.
 
 The `release/` folder is not in git. The published packages are attached to the GitHub releases.
 
+### KiCad's official repository
+
+The Plugin and Content Manager lists what is in https://gitlab.com/kicad/addons/metadata. The
+[rules](https://dev-docs.kicad.org/en/addons/) are checked by `tests/test_package.py` as far as possible. In addition,
+the GitHub repository has to be public with issues turned on. For each version:
+
+1. Publish the GitHub release (see above)
+2. Fork the metadata repository on GitLab, clone the fork and create a branch (not `main`, the checks need that)
+3. `python tools/pcm_submit.py --to <folder of the clone>`: downloads the published package and writes
+   `packages/com.github.miniprojectdiy.kicad-auto-silkscreen/` with `metadata.json` and the icon
+4. Commit and push. When the pipeline on GitLab has passed, the log of its `build` job has the address of a temporary
+   repository: add it in the Plugin and Content Manager and install the plugin from there
+5. Open the merge request
+
+A package in the official repository can't be changed any more; every fix needs a new version.
+
 ## Project layout
 
 ```
@@ -292,7 +313,7 @@ src/                   exactly what KiCad gets as the plugin folder
   menu.py, place.py, restore.py, settings.py   entry scripts of the actions (only the menu has a button by default)
   main.py              general entry script
   requirements.txt, config.example.json, icon-*.png
-  silk_placer/
+  auto_silkscreen/
     geometry.py        Rect, rotation, splitting of lines and arcs (pure geometry, no dependencies)
     model.py           BoardModel / Part / Obstacle / Placement, JSON snapshots
     spatial.py         SpatialIndex interface and GridIndex (could be replaced by an R-tree)
@@ -314,14 +335,15 @@ tests/
 tools/
   build_pcm.py         builds the PCM package and checks metadata.json and plugin.json against KiCad's schemas
   release.py           checks, builds and creates the GitHub release
-  schemas/             KiCad's pcm.v1 / api.v1 schemas
+  pcm_submit.py        prepares the files for KiCad's official repository
+  schemas/             KiCad's pcm.v1 / pcm.v2 / api.v1 schemas
 release/               built packages (not in git)
 ```
 
 ### Adding a language
 
 Texts are English in the code (`tr("…")`), and the English text is the key of the translation. Copy
-`src/silk_placer/locales/zh_CN.json` to `<code>.json`, change `name` to the language's own name and translate the
+`src/auto_silkscreen/locales/zh_CN.json` to `<code>.json`, change `name` to the language's own name and translate the
 values. The language then shows up in the settings. `tests/test_i18n.py` reports missing and unused texts.
 
 ### Adding an algorithm
@@ -331,7 +353,7 @@ offline as often as needed on real board snapshots from `--dump`, with `--previe
 `engine.validate()` independently checks for overlaps, which makes it suitable for regression tests.
 
 ```python
-# src/silk_placer/strategies/my_strategy.py
+# src/auto_silkscreen/strategies/my_strategy.py
 from .base import PlacementStrategy, register
 from .rule_based import RingCandidateGenerator
 
@@ -360,3 +382,7 @@ and its translation. Processing orders are functions in `engine.ORDERINGS`; obst
 - Text **inside** a slot in the board isn't detected (only the edge of the slot is checked).
 - Rule areas, dimensions and copper zones on the silkscreen layer are not obstacles yet.
 - The text size isn't reduced when no position is found.
+
+## License
+
+[MIT](LICENSE)

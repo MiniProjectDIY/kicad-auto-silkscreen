@@ -11,9 +11,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from silk_placer import PlacerConfig, run  # noqa: E402
-from silk_placer.geometry import Rect, is_vertical  # noqa: E402
-from silk_placer.model import BoardModel, Side  # noqa: E402
+from auto_silkscreen import PlacerConfig, run  # noqa: E402
+from auto_silkscreen.geometry import Rect, is_vertical  # noqa: E402
+from auto_silkscreen.model import BoardModel, Side  # noqa: E402
 from synth_board import Builder, make_board  # noqa: E402
 
 
@@ -131,8 +131,8 @@ def test_rect_basics():
 
 
 def test_bogus_and_huge_obstacles_do_not_hang():
-    from silk_placer.model import Obstacle, ObstacleKind
-    from silk_placer.spatial import GridIndex
+    from auto_silkscreen.model import Obstacle, ObstacleKind
+    from auto_silkscreen.spatial import GridIndex
     b = Builder(40, 30)
     b.chip("R1", 10, 10, 0, "0603")
     b.chip("R2", 20, 10, 0, "0603")
@@ -205,7 +205,7 @@ def test_follow_aligns_labels_with_vertical_parts():
 def test_unplaceable_ref_kept_in_place_is_respected():
     """B can't be placed and keeps its current spot, which happens to be A's
     favourite spot. A must not end up on top of it."""
-    from silk_placer.model import Obstacle, ObstacleKind
+    from auto_silkscreen.model import Obstacle, ObstacleKind
     b = Builder(40, 20)
     b.chip("A1", 10, 10, 0, "0805")                          # bigger -> placed first
     b.chip("B1", 30, 10, 0, "0402")
@@ -224,8 +224,8 @@ def test_unplaceable_ref_kept_in_place_is_respected():
 
 
 def test_validate_reports_overlap_with_kept_ref():
-    from silk_placer.engine import validate
-    from silk_placer.model import Placement
+    from auto_silkscreen.engine import validate
+    from auto_silkscreen.model import Placement
     b = Builder(20, 20)
     b.chip("A1", 10, 10, 0, "0805")
     b.chip("B1", 5, 5, 0, "0402")
@@ -238,7 +238,7 @@ def test_validate_reports_overlap_with_kept_ref():
 
 
 def test_new_overlaps_only_reports_new_ones():
-    from silk_placer.engine import new_overlaps
+    from auto_silkscreen.engine import new_overlaps
     b = Builder(20, 20)
     b.chip("R1", 10, 10, 0, "0603")
     b.chip("R2", 10, 12.2, 0, "0603")
@@ -258,7 +258,7 @@ def make_copy(m):
 
 def _blocked_horizontal_board():
     """R1 (horizontal 0603): a vertical label fits on top, a horizontal one doesn't."""
-    from silk_placer.model import Obstacle, ObstacleKind
+    from auto_silkscreen.model import Obstacle, ObstacleKind
     b = Builder(30, 30)
     b.chip("R1", 15, 15, 0, "0603")
     c = b.parts[0].courtyard
@@ -275,7 +275,7 @@ def test_follow_horizontal_part_never_gets_vertical_label():
 
 
 def test_follow_strict_fails_instead_of_rotating_and_fallback_is_last_resort():
-    from silk_placer.model import Obstacle, ObstacleKind
+    from auto_silkscreen.model import Obstacle, ObstacleKind
     b = _blocked_horizontal_board()
     c = b.parts[0].courtyard
     for r in (Rect(c.x0 - 6, c.y0 - 4, c.x0 - 0.05, c.y1 + 4), Rect(c.x1 + 0.05, c.y0 - 4, c.x1 + 6, c.y1 + 4),
@@ -292,12 +292,12 @@ def test_partial_clearance_in_constructor_keeps_defaults():
     cfg = PlacerConfig(clearance={"courtyard": -0.2})
     assert cfg.clearance["pad"] == 0.15 and cfg.clearance["courtyard"] == -0.2
     cfg = PlacerConfig(clearance={k: -0.1 for k in PlacerConfig().clearance})
-    from silk_placer.strategies.base import CollisionChecker
+    from auto_silkscreen.strategies.base import CollisionChecker
     assert CollisionChecker(None, cfg, None)._reach > 0          # never a negative query radius
 
 
 def test_far_search_places_boxed_in_part_without_moving_others():
-    from silk_placer.model import Obstacle, ObstacleKind
+    from auto_silkscreen.model import Obstacle, ObstacleKind
     b = Builder(40, 30)
     b.chip("R1", 20, 15, 0, "0603")
     b.chip("R2", 30, 15, 0, "0603")
@@ -314,8 +314,8 @@ def test_far_search_places_boxed_in_part_without_moving_others():
 def test_no_overlap_left_when_rip_up_runs_out(monkeypatch):
     """Out of rip-up rounds: the conflicting ref is given up on (stays where
     it was) rather than left overlapping."""
-    import silk_placer.engine as eng
-    from silk_placer.model import Obstacle, ObstacleKind
+    import auto_silkscreen.engine as eng
+    from auto_silkscreen.model import Obstacle, ObstacleKind
     monkeypatch.setattr(eng, "MAX_RIPUP_ROUNDS", 1)
     b = Builder(40, 20)
     b.chip("A1", 10, 10, 0, "0805")
@@ -334,7 +334,7 @@ def test_no_overlap_left_when_rip_up_runs_out(monkeypatch):
 def _stacked_pair():
     """Two 0603s stacked with no room between them, sides blocked: labels can
     only go above the pair or below it. R2 is the upper one."""
-    from silk_placer.model import Obstacle, ObstacleKind
+    from auto_silkscreen.model import Obstacle, ObstacleKind
     b = Builder(30, 30)
     b.chip("R2", 15, 13.3, 0, "0603")       # upper
     b.chip("R1", 15, 14.8, 0, "0603")       # lower
@@ -368,8 +368,8 @@ def test_real_board_c122_r149_labels_follow_part_order(legibility):
 
 
 def test_label_closer_to_a_neighbour_is_rejected():
-    from silk_placer.strategies.base import LegibilityChecker
-    from silk_placer.spatial import GridIndex
+    from auto_silkscreen.strategies.base import LegibilityChecker
+    from auto_silkscreen.spatial import GridIndex
     m = _stacked_pair()
     leg = LegibilityChecker(m, PlacerConfig(), GridIndex())
     r1, r2 = m.part_by_ref("R1"), m.part_by_ref("R2")
@@ -382,7 +382,7 @@ def test_label_closer_to_a_neighbour_is_rejected():
 def test_misleading_old_spot_is_not_kept_and_does_not_push_neighbours():
     """B1 can't be placed; its old label sits far away, next to A1. Keeping it
     would push A1 off its spot and leave a label that reads as A1's."""
-    from silk_placer.model import Obstacle, ObstacleKind
+    from auto_silkscreen.model import Obstacle, ObstacleKind
     b = Builder(40, 20)
     b.chip("A1", 10, 10, 0, "0805")
     b.chip("B1", 30, 10, 0, "0402")
@@ -424,7 +424,7 @@ def test_unplaced_ref_reports_who_blocks_it(tmp_path):
     assert "mainly blocked by" in tp4.note and "R74" in tp4.note
 
     import json
-    from silk_placer.cli import write_failure_report
+    from auto_silkscreen.cli import write_failure_report
     path = tmp_path / "last_failures.json"
     write_failure_report(path, m, res.placements, 4)
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -458,7 +458,7 @@ def test_push_away_moves_neighbour_labels_to_place_boxed_in_ref():
 def test_local_repair_moves_a_neighbour_to_make_room():
     """R1 is placed first and takes the only spot R2 could use; R1 has another
     spot. Local repair lets R2 choose first and R1 moves."""
-    from silk_placer.model import Obstacle, ObstacleKind
+    from auto_silkscreen.model import Obstacle, ObstacleKind
     b = Builder(40, 30)
     b.chip("R2", 20, 15, 0, "0603")
     b.chip("R1", 20, 12.2, 0, "0603")
@@ -484,14 +484,14 @@ def test_local_repair_moves_a_neighbour_to_make_room():
 def _labelled_pair(with_label: bool):
     """R1 and R2 side by side. A label for R1 sits 3 mm to the right of R1,
     0.5 mm from R2: nearer to R2, so normally it reads as R2's."""
-    from silk_placer.model import Obstacle, ObstacleKind
+    from auto_silkscreen.model import Obstacle, ObstacleKind
     b = Builder(40, 20)
     b.chip("R1", 10, 10, 0, "0603")
     b.chip("R2", 15, 10, 0, "0603")
     m = b.build()
     r2 = m.part_by_ref("R2")
     index = None
-    from silk_placer.spatial import GridIndex
+    from auto_silkscreen.spatial import GridIndex
     index = GridIndex()
     if with_label:                                   # R2's own label, right below R2
         lab = Rect.from_center(r2.courtyard.cx, r2.courtyard.y1 + 0.15 + 0.475, 1.6, 0.95)
@@ -500,7 +500,7 @@ def _labelled_pair(with_label: bool):
 
 
 def test_neighbour_with_own_label_does_not_claim_nearer_labels():
-    from silk_placer.strategies.base import LegibilityChecker
+    from auto_silkscreen.strategies.base import LegibilityChecker
     for flag, with_label, expected in ((True, False, "ambiguous"), (True, True, None),
                                        (False, True, "ambiguous")):
         m, index, rect = _labelled_pair(with_label)
@@ -519,9 +519,9 @@ def test_labelled_neighbour_rule_places_boxed_in_refs_on_real_board():
 
 
 def _relpos_ctx():
-    from silk_placer.model import Obstacle, ObstacleKind
-    from silk_placer.spatial import GridIndex
-    from silk_placer.strategies.base import CollisionChecker, PlacementContext
+    from auto_silkscreen.model import Obstacle, ObstacleKind
+    from auto_silkscreen.spatial import GridIndex
+    from auto_silkscreen.strategies.base import CollisionChecker, PlacementContext
     b = Builder(60, 30)
     b.chip("R1", 20, 15, 0, "0603")
     b.chip("R2", 26, 15, 0, "0603")                       # right of R1
@@ -556,7 +556,7 @@ def test_relpos_options_keep_real_boards_valid():
 
 
 def test_square_parts_may_use_either_text_direction():
-    from silk_placer.strategies.rule_based import RingCandidateGenerator, is_squarish
+    from auto_silkscreen.strategies.rule_based import RingCandidateGenerator, is_squarish
     b = Builder(20, 20)
     b.chip("R1", 5, 5, 0, "0603")
     m = b.build()
@@ -569,8 +569,8 @@ def test_square_parts_may_use_either_text_direction():
 
 
 def test_failure_summary_groups_by_action():
-    from silk_placer.cli import failure_summary
-    from silk_placer.model import Placement
+    from auto_silkscreen.cli import failure_summary
+    from auto_silkscreen.model import Placement
     f = [Placement("TP4", "u", False, note="blocked; old spot is misleading", action="keep_misleading"),
          Placement("R9", "v", False, note="blocked"),
          Placement("C1", "w", False, note="blocked", action="hide")]
@@ -585,7 +585,7 @@ def test_fab_option_is_gone_but_old_configs_still_load():
 
 
 def test_progress_reports_increasing_fractions_and_can_cancel(monkeypatch):
-    from silk_placer import progress
+    from auto_silkscreen import progress
     monkeypatch.setattr(progress, "MIN_INTERVAL", 0.0)        # the demo board runs in milliseconds
     seen = []
     progress.set_handler(lambda f, text: seen.append((f, text)))
@@ -615,7 +615,7 @@ def test_progress_reports_increasing_fractions_and_can_cancel(monkeypatch):
 
 
 def test_progress_rounds_fill_the_stage_without_going_back(monkeypatch):
-    from silk_placer import progress
+    from auto_silkscreen import progress
     monkeypatch.setattr(progress, "MIN_INTERVAL", 0.0)
     seen = []
     progress.set_handler(lambda f, text: seen.append(f))
@@ -630,7 +630,7 @@ def test_progress_rounds_fill_the_stage_without_going_back(monkeypatch):
 
 
 def test_progress_is_silent_without_a_handler():
-    from silk_placer import progress
+    from auto_silkscreen import progress
     progress.set_handler(None)
     progress.phase(0.1, 0.2, "x")
     progress.step(1, 2)
@@ -645,7 +645,7 @@ def test_progress_is_silent_without_a_handler():
 def _boxed_cluster():
     """C1 C2 / R1 R2 in a tight 2x2 block. A thick ring of silkscreen closes the
     block in, except a pocket next to C2 where only C2's label fits."""
-    from silk_placer.model import Obstacle, ObstacleKind
+    from auto_silkscreen.model import Obstacle, ObstacleKind
     b = Builder(60, 40)
     for ref, x, y in (("C1", 25.0, 19.0), ("C2", 28.2, 19.0), ("R1", 25.0, 20.6), ("R2", 28.2, 20.6)):
         b.chip(ref, x, y, 0, "0603")
@@ -725,7 +725,7 @@ def _row_of_three():
     """R1 R2 R3 stand side by side. R1 and R2 can only have their labels below
     (above and left are blocked), R3 would rather go above (left and right are
     blocked). C1's label sits under R3 and R3 cannot slide away from it."""
-    from silk_placer.model import Obstacle, ObstacleKind
+    from auto_silkscreen.model import Obstacle, ObstacleKind
     b = Builder(60, 40)
     b.chip("C1", 25.0, 19.4, 0, "0603")
     for ref, x in (("R1", 20.0), ("R2", 22.0), ("R3", 24.0)):
@@ -757,8 +757,8 @@ def test_alignment_is_given_up_when_it_costs_too_much():
 def test_every_label_is_in_the_index_once_after_each_step(monkeypatch):
     """Aligning a label used to leave its old position behind as an obstacle;
     later on the label seemed to be in conflict with itself and was taken up."""
-    from silk_placer import engine
-    from silk_placer.model import ObstacleKind
+    from auto_silkscreen import engine
+    from auto_silkscreen.model import ObstacleKind
     steps = []
 
     def checked(name):

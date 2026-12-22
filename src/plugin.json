@@ -1,7 +1,7 @@
 {
   "$schema": "https://go.kicad.org/api/schemas/v1",
-  "identifier": "io.github.bi.silk-placer",
-  "name": "Silk Placer",
+  "identifier": "com.github.miniprojectdiy.kicad-auto-silkscreen",
+  "name": "Auto Silkscreen",
   "description": "Automatically place silkscreen reference designators around courtyards",
   "runtime": {
     "type": "python",
@@ -9,9 +9,9 @@
   },
   "actions": [
     {
-      "identifier": "silk-placer.menu",
-      "name": "Silk Placer",
-      "description": "Silk Placer menu: auto-place references, settings",
+      "identifier": "auto-silkscreen.menu",
+      "name": "Auto Silkscreen",
+      "description": "Auto Silkscreen menu: auto-place references, settings",
       "show-button": true,
       "scopes": [
         "pcb"
@@ -27,7 +27,7 @@
       ]
     },
     {
-      "identifier": "silk-placer.place",
+      "identifier": "auto-silkscreen.place",
       "name": "Auto-place references",
       "description": "Place reference designators: the selected footprints if any are selected, otherwise the whole board",
       "show-button": false,
@@ -45,7 +45,7 @@
       ]
     },
     {
-      "identifier": "silk-placer.restore",
+      "identifier": "auto-silkscreen.restore",
       "name": "Restore references",
       "description": "Bring hidden or moved reference designators back to the silkscreen (selection, else whole board)",
       "show-button": false,
@@ -63,9 +63,9 @@
       ]
     },
     {
-      "identifier": "silk-placer.settings",
-      "name": "Silk Placer settings",
-      "description": "Open the Silk Placer settings dialog",
+      "identifier": "auto-silkscreen.settings",
+      "name": "Auto Silkscreen settings",
+      "description": "Open the Auto Silkscreen settings dialog",
       "show-button": false,
       "scopes": [
         "pcb"

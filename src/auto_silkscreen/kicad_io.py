@@ -35,7 +35,7 @@ def _pt(v) -> Tuple[float, float]:
 def connect(socket_path: Optional[str] = None, token: Optional[str] = None):
     from kipy import KiCad
     tolerate_unknown_items()
-    return KiCad(socket_path=socket_path, kicad_token=token, client_name="silk-placer")
+    return KiCad(socket_path=socket_path, kicad_token=token, client_name="auto-silkscreen")
 
 
 # ---------------------------------------------------------------------------
@@ -108,7 +108,7 @@ def _message_class(full_name: str):
         descriptor = pool.FindMessageTypeByName(full_name)
     except KeyError:
         package, _, name = full_name.rpartition(".")
-        fd = descriptor_pb2.FileDescriptorProto(name=f"silk_placer/unknown/{full_name}.proto",
+        fd = descriptor_pb2.FileDescriptorProto(name=f"auto_silkscreen/unknown/{full_name}.proto",
                                                 package=package, syntax="proto3")
         fd.message_type.add(name=name)
         pool.AddSerializedFile(fd.SerializeToString())

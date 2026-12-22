@@ -3,12 +3,15 @@
 Layers (later wins):
     built-in defaults
     plugin   : <plugin dir>/config.json          – applies to every project
-    project  : <project dir>/silk_placer.json    – applies to this board only
+    project  : <project dir>/auto_silkscreen.json – applies to this board only
 
 Files only contain values that differ from the layer below, so changing a
 plugin-wide default later still reaches projects that never overrode it.
 
 The interface language is the exception: it always belongs to the plugin.
+
+Project settings under the former name of the plugin (silk_placer.json) are read
+until the project's settings are saved again, which replaces that file.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .config import PROJECT_CONFIG_NAME, PlacerConfig, read_json
+from .config import OLD_PROJECT_CONFIG_NAME, PROJECT_CONFIG_NAME, PlacerConfig, read_json
 from .i18n import DEFAULT
 
 PLUGIN_CONFIG_NAME = "config.json"
@@ -59,9 +62,16 @@ class SettingsStore:
     def path(self, scope: str) -> Optional[Path]:
         return self.plugin_file if scope == "plugin" else self.project_file
 
-    def raw(self, scope: str) -> Dict[str, Any]:
+    def _source(self, scope: str) -> Optional[Path]:
+        """The file `scope` is read from; None if it has none."""
         p = self.path(scope)
-        if p is None or not p.exists():
+        if p is not None and scope == "project" and not p.exists():
+            p = p.with_name(OLD_PROJECT_CONFIG_NAME)
+        return p if p is not None and p.exists() else None
+
+    def raw(self, scope: str) -> Dict[str, Any]:
+        p = self._source(scope)
+        if p is None:
             return {}
         data = read_json(p)
         data.pop("_comment", None)
@@ -94,7 +104,7 @@ class SettingsStore:
         return PlacerConfig.from_layers(self._layers_up_to(scope))
 
     def sources(self) -> List[str]:
-        return [str(p) for p in (self.plugin_file, self.project_file) if p is not None and p.exists()]
+        return [str(p) for p in map(self._source, SCOPES) if p is not None]
 
     # -- writing -------------------------------------------------------------
     def save(self, scope: str, cfg: PlacerConfig) -> Tuple[Optional[Path], Dict[str, Any]]:
@@ -110,6 +120,10 @@ class SettingsStore:
         # make sure the stored file still loads cleanly on top of its base
         PlacerConfig.from_layers(self._layers_up_to({"plugin": None, "project": "plugin"}[scope]) + [diff])
         self._write(path, diff)
+        if scope == "project":
+            old = path.with_name(OLD_PROJECT_CONFIG_NAME)
+            if old.exists():
+                old.unlink()
         return path, diff
 
     def _save_language(self, code: str) -> None:

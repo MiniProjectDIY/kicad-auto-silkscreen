@@ -15,7 +15,7 @@ from typing import Callable, List, Optional, Tuple
 
 from .i18n import N_, tr
 
-log = logging.getLogger("silk_placer")
+log = logging.getLogger("auto_silkscreen")
 
 # (id, label, icon: <name>-24.png and <name>-48.png)
 ITEMS = [

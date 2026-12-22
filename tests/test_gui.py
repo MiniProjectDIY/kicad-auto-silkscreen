@@ -15,9 +15,9 @@ import pytest
 wx = pytest.importorskip("wx")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from silk_placer.gui import FIELDS, SettingsDialog  # noqa: E402
-from silk_placer.settings_store import SettingsStore  # noqa: E402
-from silk_placer.model import Side  # noqa: E402
+from auto_silkscreen.gui import FIELDS, SettingsDialog  # noqa: E402
+from auto_silkscreen.settings_store import SettingsStore  # noqa: E402
+from auto_silkscreen.model import Side  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -58,7 +58,7 @@ def test_toggle_vias_and_save_to_project(app, tmp_path):
         dlg._on_save(None)
     finally:
         dlg.Destroy()
-    data = json.loads((tmp_path / "proj" / "silk_placer.json").read_text("utf-8"))
+    data = json.loads((tmp_path / "proj" / "auto_silkscreen.json").read_text("utf-8"))
     assert data == {"avoid_vias": False, "clearance": {"pad": 0.2},
                     "directions": ["bottom", "top", "left", "right"]}
 
@@ -84,17 +84,17 @@ def test_validation_blocks_empty_sides(app, tmp_path, monkeypatch):
     finally:
         dlg.Destroy()
     assert shown and "at least one board side" in shown[0]
-    assert not (tmp_path / "proj" / "silk_placer.json").exists()
+    assert not (tmp_path / "proj" / "auto_silkscreen.json").exists()
 
 
 def test_dialogs_in_chinese(app, tmp_path):
-    from silk_placer import i18n
-    from silk_placer.gui import FailuresDialog
+    from auto_silkscreen import i18n
+    from auto_silkscreen.gui import FailuresDialog
     i18n.set_language("zh_CN")
     store, dlg = make(tmp_path)
     failures = FailuresDialog(None, failure_data(), FakeSelector())
     try:
-        assert dlg.GetTitle() == "Silk Placer 设置"
+        assert dlg.GetTitle() == "Auto Silkscreen 设置"
         assert dlg.controls["avoid_vias"].GetLabel() == "避让过孔"
         assert dlg.controls["directions"].list.GetString(0) == "上"
         assert dlg.collect() == store.effective()
@@ -109,7 +109,7 @@ def test_dialogs_in_chinese(app, tmp_path):
 
 
 def test_choosing_a_language_applies_to_all_projects_and_survives_reset(app, tmp_path):
-    from silk_placer import i18n
+    from auto_silkscreen import i18n
     store, dlg = make(tmp_path)
     try:
         dlg.controls["language"].SetSelection(list(i18n.available()).index("zh_CN"))
@@ -121,13 +121,13 @@ def test_choosing_a_language_applies_to_all_projects_and_survives_reset(app, tmp
     finally:
         dlg.Destroy()
     assert json.loads((tmp_path / "plugin" / "config.json").read_text("utf-8")) == {"language": "zh_CN"}
-    assert not (tmp_path / "proj" / "silk_placer.json").exists()
+    assert not (tmp_path / "proj" / "auto_silkscreen.json").exists()
 
 
 @pytest.mark.parametrize("text", ["References may sit on top of vias, but not on pads or on the board edge.",
                                   "关闭后位号可以压在过孔上，适用于塞孔、树脂填充或过孔盖油（KiCad）的工艺。"])
 def test_wrapping_keeps_words_whole_and_lines_short(app, text):
-    from silk_placer.gui import wrap_text
+    from auto_silkscreen.gui import wrap_text
     frame = wx.Frame(None)
     try:
         lines = wrap_text(frame, text, 120).split("\n")
@@ -168,7 +168,7 @@ def test_screenshot(app, tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_popup_menu_keyboard_choice(app, tmp_path):
-    from silk_placer import menu
+    from auto_silkscreen import menu
     root = Path(__file__).resolve().parent.parent / "src"
     try:
         sim = wx.UIActionSimulator()
@@ -188,7 +188,7 @@ def test_popup_menu_keyboard_choice(app, tmp_path):
 
 
 def test_menu_icons_have_a_sharp_version_for_high_dpi(app):
-    from silk_placer import menu
+    from auto_silkscreen import menu
     root = Path(__file__).resolve().parent.parent / "src"
     names = [entry[2] for entry in menu.ITEMS if entry and entry[2]]
     assert len(names) == 3
@@ -202,7 +202,7 @@ def test_menu_icons_have_a_sharp_version_for_high_dpi(app):
 def test_windows_does_not_stretch_the_plugin_windows():
     """In a process of its own: the setting only works before the first window."""
     import subprocess
-    code = ("import argparse, ctypes, sys; sys.path.insert(0, sys.argv[1]); from silk_placer import cli; "
+    code = ("import argparse, ctypes, sys; sys.path.insert(0, sys.argv[1]); from auto_silkscreen import cli; "
             "cli._setup(argparse.Namespace(log=None, verbose=False)); import wx; app = wx.App(False); "
             "u = ctypes.windll.user32; u.GetThreadDpiAwarenessContext.restype = ctypes.c_void_p; "
             "print(u.GetAwarenessFromDpiAwarenessContext(ctypes.c_void_p(u.GetThreadDpiAwarenessContext())))")
@@ -213,8 +213,8 @@ def test_windows_does_not_stretch_the_plugin_windows():
 
 
 def test_restore_dialog_skips_net_ties_by_default(app):
-    from silk_placer.gui import RestoreDialog
-    from silk_placer.kicad_io import RestoreItem
+    from auto_silkscreen.gui import RestoreDialog
+    from auto_silkscreen.kicad_io import RestoreItem
     items = [RestoreItem("a", "R2", Side.TOP, True, "", False),
              RestoreItem("b", "C1", Side.TOP, False, "F.Fab", False),
              RestoreItem("c", "NT1", Side.TOP, True, "", True)]
@@ -250,7 +250,7 @@ def failure_data():
 
 
 def test_failures_dialog_selects_part_and_blockers(app):
-    from silk_placer.gui import FailuresDialog
+    from auto_silkscreen.gui import FailuresDialog
     sel = FakeSelector()
     dlg = FailuresDialog(None, failure_data(), sel)
     try:
@@ -275,9 +275,9 @@ def test_failures_dialog_selects_part_and_blockers(app):
 
 
 def test_progress_window_updates_and_cancel_raises(app):
-    from silk_placer import progress
-    from silk_placer.gui import ProgressWindow
-    win = ProgressWindow("Silk Placer", "x")
+    from auto_silkscreen import progress
+    from auto_silkscreen.gui import ProgressWindow
+    win = ProgressWindow("Auto Silkscreen", "x")
     try:
         progress.set_handler(win.update, win.close)
         progress.phase(0.1, 0.5, "Placing references", ticks=True)
@@ -294,6 +294,6 @@ def test_progress_window_updates_and_cancel_raises(app):
 
 
 def test_progress_ui_is_skipped_outside_plugin_mode(app):
-    from silk_placer import cli, progress
+    from auto_silkscreen import cli, progress
     with cli.progress_ui() as w:
         assert w is None and not progress.active()

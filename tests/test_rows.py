@@ -11,13 +11,13 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from silk_placer import PlacerConfig, run  # noqa: E402
-from silk_placer.geometry import Rect, is_vertical  # noqa: E402
-from silk_placer.model import BoardModel, Obstacle, ObstacleKind, Side  # noqa: E402
-from silk_placer.rows import SNAP, find_rows, spread  # noqa: E402
-from silk_placer.spatial import GridIndex  # noqa: E402
-from silk_placer.strategies import CollisionChecker, LegibilityChecker, PlacementContext  # noqa: E402
-from silk_placer.strategies.rule_based import RingCandidateGenerator, body_shape, gap_cost  # noqa: E402
+from auto_silkscreen import PlacerConfig, run  # noqa: E402
+from auto_silkscreen.geometry import Rect, is_vertical  # noqa: E402
+from auto_silkscreen.model import BoardModel, Obstacle, ObstacleKind, Side  # noqa: E402
+from auto_silkscreen.rows import SNAP, find_rows, spread  # noqa: E402
+from auto_silkscreen.spatial import GridIndex  # noqa: E402
+from auto_silkscreen.strategies import CollisionChecker, LegibilityChecker, PlacementContext  # noqa: E402
+from auto_silkscreen.strategies.rule_based import RingCandidateGenerator, body_shape, gap_cost  # noqa: E402
 from synth_board import Builder, make_board  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -214,7 +214,7 @@ def test_strip_label_leaves_the_line_by_a_hair_if_that_makes_it_fit():
 
 
 def test_row_is_split_where_the_parts_change_not_inside_a_uniform_run():
-    from silk_placer.rows import alike
+    from auto_silkscreen.rows import alike
     b = Builder(40, 40)
     b.chip("C1", 20, 10, 0, "0805")
     b.chip("C2", 20, 11.7, 0, "0603")
@@ -241,7 +241,7 @@ def test_free_shift_finds_the_smallest_shift_into_a_narrow_gap():
 
 def test_second_look_puts_a_poorly_placed_label_into_a_narrow_gap(monkeypatch):
     """R1's label fits above it, but between the positions that are tried first."""
-    from silk_placer import engine
+    from auto_silkscreen import engine
 
     def label():
         b = Builder(40, 30)
