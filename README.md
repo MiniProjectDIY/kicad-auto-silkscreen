@@ -328,6 +328,7 @@ src/                   exactly what KiCad gets as the plugin folder
       base.py          PlacementStrategy, CollisionChecker, PlacementContext, registry
       rule_based.py    RingCandidateGenerator and RuleBasedStrategy
     kicad_io.py        KiCad ↔ BoardModel, the only module that depends on kipy
+    api_owner.py       checks that the KiCad answering is the one that started the plugin (Windows)
     preview.py         SVG preview for debugging
     progress.py        progress reports of long runs
     settings_store.py  layered settings (plugin defaults / project), stores only differences

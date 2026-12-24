@@ -289,6 +289,7 @@ src/                   KiCad 里插件目录的全部内容
       base.py          PlacementStrategy、CollisionChecker、PlacementContext、注册表
       rule_based.py    RingCandidateGenerator + RuleBasedStrategy
     kicad_io.py        KiCad ↔ BoardModel，唯一依赖 kipy 的模块
+    api_owner.py       检查应答的是不是启动插件的那个 KiCad（Windows）
     preview.py         SVG 调试预览
     progress.py        长时间运行时的进度
     settings_store.py  设置分层读写（插件默认 / 工程），只存差异

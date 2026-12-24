@@ -866,3 +866,48 @@ def test_refused_field_falls_back_to_whole_footprints():
     assert len(board.whole) == 2
     assert board._kicad.log == ["BeginCommit", "UpdateItems", "UpdateItems", "EndCommit:drop",
                                 "BeginCommit", "EndCommit"]
+
+@pytest.mark.parametrize("silent, log", [
+    ("UpdateItems", ["BeginCommit", "EndCommit"]),                  # what KiCad took is kept, undo removes it
+    ("EndCommit", ["BeginCommit", "UpdateItems", "UpdateItems"]),
+    ("BeginCommit", []),
+])
+def test_no_answer_never_leads_to_a_second_write(silent, log):
+    """A timeout says nothing about what KiCad did or will still do."""
+    from kipy.errors import ConnectionError as NoConnection
+    fps = [make_chip("R1", 5, 5), make_chip("R2", 5, 9)]
+    board = _server_board(fps)
+    answer = board._kicad.send
+
+    def send(cmd, resp_type):
+        if type(cmd).__name__ == silent:
+            raise NoConnection("Timed out")
+        return answer(cmd, resp_type)
+    board._kicad.send = send
+    with pytest.raises(RuntimeError, match="Ctrl.Z.*Timed out"):
+        _resize_all(board, {fp.id.value: fp for fp in fps})
+    assert board.whole == [] and board._kicad.log == log
+
+
+def test_slow_answers_are_waited_for():
+    """Closing a commit on a real board took KiCad longer than kipy's 2 s."""
+    import threading
+    import time
+    import uuid
+    pynng = pytest.importorskip("pynng")
+    from kipy.proto.common import ApiResponse, ApiStatusCode
+    from google.protobuf.empty_pb2 import Empty
+    address = f"ipc://auto-silkscreen-test-{uuid.uuid4().hex}" if sys.platform == "win32" \
+        else f"ipc:///tmp/auto-silkscreen-test-{uuid.uuid4().hex}"
+    with pynng.Rep0(listen=address, recv_timeout=5000, send_timeout=5000) as server:
+        def serve():
+            server.recv()
+            time.sleep(2.5)
+            reply = ApiResponse()
+            reply.status.status = ApiStatusCode.AS_OK
+            reply.message.Pack(Empty())
+            server.send(reply.SerializeToString())
+        thread = threading.Thread(target=serve)
+        thread.start()
+        kicad_io.connect(address).ping()
+        thread.join()

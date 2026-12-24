@@ -12,9 +12,11 @@ a partial API never stops the run; it only makes boxes a bit less precise.
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from .api_owner import other_kicad
 from .config import PlacerConfig
 from .geometry import (Rect, arc_points, circle_points, polyline_pieces, rotate_vec,
                        rotated_extents, segment_pieces)
@@ -32,10 +34,21 @@ def _pt(v) -> Tuple[float, float]:
     return (_mm(v.x), _mm(v.y))
 
 
-def connect(socket_path: Optional[str] = None, token: Optional[str] = None):
+# kipy waits 2 s by default, but closing a commit on a real board can take KiCad longer
+ANSWER_TIMEOUT_MS = 60_000
+QUICK_TIMEOUT_MS = 2_000             # for things that can do without KiCad, like the menu header
+
+
+def connect(socket_path: Optional[str] = None, token: Optional[str] = None, timeout_ms: int = ANSWER_TIMEOUT_MS):
     from kipy import KiCad
+    other = other_kicad(socket_path or os.environ.get("KICAD_API_SOCKET"))
+    if other:
+        raise RuntimeError(tr("Another KiCad process (PID {pid}) holds the connection that plugins use, so this "
+                              "KiCad can't be reached.\n\nIf a second KiCad is open, close it. If not, it is left "
+                              "over from an earlier session: end PID {pid} in Task Manager → Details. "
+                              "Then restart KiCad.", pid=other))
     tolerate_unknown_items()
-    return KiCad(socket_path=socket_path, kicad_token=token, client_name="auto-silkscreen")
+    return KiCad(socket_path=socket_path, kicad_token=token, client_name="auto-silkscreen", timeout_ms=timeout_ms)
 
 
 # ---------------------------------------------------------------------------
@@ -844,15 +857,32 @@ def _commit(board, items: List[object], message: str) -> int:
         board.update_items(items)
     except Exception as e:
         # keep what KiCad already took: dropping it could crash KiCad, undo can't
-        try:
-            end_commit(board, commit, message)
-        except Exception as e2:
-            log.warning("could not close the commit: %s", e2)
-        raise RuntimeError(tr("Not everything was written, and some references may already have changed. "
-                              "Ctrl+Z undoes this. ({error})", error=e)) from e
-    end_commit(board, commit, message)
+        _close_commit(board, commit, message)
+        raise _half_written(e) from e
+    try:
+        end_commit(board, commit, message)
+    except Exception as e:
+        raise _half_written(e) from e
     _log_collateral_changes(board, before)
     return len(items)
+
+
+def _close_commit(board, commit, message: str) -> None:
+    try:
+        end_commit(board, commit, message)
+    except Exception as e:
+        log.warning("could not close the commit: %s", e)
+
+
+def _half_written(error: Exception) -> RuntimeError:
+    return RuntimeError(tr("Not everything was written, and some references may already have changed. "
+                           "Ctrl+Z undoes this. ({error})", error=error))
+
+
+def _no_answer(error: Exception) -> bool:
+    """KiCad didn't reply (in time), as opposed to replying that it refuses."""
+    from kipy.errors import ConnectionError as NoConnection
+    return isinstance(error, NoConnection)
 
 
 def _loses_points(footprint) -> bool:
@@ -878,7 +908,9 @@ def _has_repeated_points(msg) -> bool:
 
 def _try_field_only(board, items, message: str) -> bool:
     """Send just the reference fields. True if the board now has them as
-    intended; otherwise nothing is changed and False is returned.
+    intended; otherwise nothing is changed and False is returned. Raises if
+    KiCad doesn't answer: it may still carry the request out later, and writing
+    whole footprints on top of that would mix both.
 
     KiCad only accepts a field together with the footprint it belongs to (the
     request's container), hence one request per footprint."""
@@ -923,6 +955,11 @@ def _try_field_only(board, items, message: str) -> bool:
         log.info("reference fields updated on their own (footprints untouched)")
         return True
     except Exception as e:
+        if _no_answer(e):
+            log.warning("no answer to the field-only update: %s", e)
+            if commit is not None:
+                _close_commit(board, commit, message)
+            raise _half_written(e) from e
         log.info("field-only update failed (%s); falling back to whole footprints", e)
         if commit is not None:
             try:

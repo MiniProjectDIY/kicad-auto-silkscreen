@@ -406,8 +406,8 @@ def settings_main(argv: Optional[List[str]] = None) -> int:
 
 def _ask_kicad_for_project(args):
     try:
-        from .kicad_io import connect
-        board = connect(args.socket, args.token).get_board()
+        from .kicad_io import QUICK_TIMEOUT_MS, connect
+        board = connect(args.socket, args.token, QUICK_TIMEOUT_MS).get_board()
     except Exception as e:
         log.warning("could not get the open board from KiCad: %s", e)
         return None, None
@@ -552,7 +552,7 @@ def menu_main_entry(argv: Optional[List[str]] = None) -> int:
     _setup(args)
     log.info("auto_silkscreen %s menu", __version__)
     try:
-        from .kicad_io import connect
+        from .kicad_io import QUICK_TIMEOUT_MS, connect
         from .menu import menu_main
     except ImportError as e:
         log.exception("menu unavailable: %s", e)
@@ -570,7 +570,7 @@ def menu_main_entry(argv: Optional[List[str]] = None) -> int:
         "failures": lambda: failures_main(extra),
     }
     try:
-        return menu_main(runners, PLUGIN_ROOT, lambda: connect(args.socket, args.token))
+        return menu_main(runners, PLUGIN_ROOT, lambda: connect(args.socket, args.token, QUICK_TIMEOUT_MS))
     except Exception as e:
         log.exception("FAILED: %s", e)
         _notify("Auto Silkscreen", tr("The menu failed: {error}", error=e), error=True)

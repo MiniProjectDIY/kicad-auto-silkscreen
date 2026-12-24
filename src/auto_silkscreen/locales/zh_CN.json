@@ -252,6 +252,7 @@
     "If the current position is misleading": "原位置会造成误读时",
     "For references that keep their position because nothing fits: if it is closer to another part (crossed positions from an earlier run, say), keeping it misleads, and it would push out neighbours that are placed correctly.": "「放不下时：保持原位置」的位号，如果原位置离别的器件更近（比如上次运行留下的交叉位置），保留它会误导，也会挤走摆对了的邻居。",
     "Keep it, don't push others out, list it in the result": "保持原位，不挤走其他位号，结果里提示手动调整",
-    "{ref}: {status}": "{ref}：{status}"
+    "{ref}: {status}": "{ref}：{status}",
+    "Another KiCad process (PID {pid}) holds the connection that plugins use, so this KiCad can't be reached.\n\nIf a second KiCad is open, close it. If not, it is left over from an earlier session: end PID {pid} in Task Manager → Details. Then restart KiCad.": "插件用的连接被另一个 KiCad 进程（PID {pid}）占用，连不上当前的 KiCad。\n\n如果还开着第二个 KiCad，请关掉它；如果没有，那就是之前没退干净的残留进程：在「任务管理器 → 详细信息」里结束 PID {pid}。然后重启 KiCad。"
   }
 }
