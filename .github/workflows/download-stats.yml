@@ -1,0 +1,85 @@
+# 每天记录一次各版本 Release 附件的累计下载次数
+# 结果在 stats 分支的 downloads.csv，不会往主分支提交
+name: Download stats
+
+on:
+  schedule:
+    - cron: "17 4 * * *"   # 04:17 UTC = 北京时间 12:17
+  workflow_dispatch:       # 允许在 Actions 页面手动运行
+
+permissions:
+  contents: write          # 往 stats 分支提交 CSV
+  actions: write           # 最后一步续期定时任务用
+
+concurrency:
+  group: download-stats
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: stats
+      CSV: downloads.csv
+      TZ: Asia/Shanghai
+    steps:
+      - name: Record download counts
+        shell: bash
+        run: |
+          set -euo pipefail
+          today=$(date +%F)
+
+          # 1. 读取所有已发布版本的附件下载次数
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq '.[] | select(.draft | not) | .tag_name as $tag | .assets[]
+                  | [$tag, .name, .download_count] | @csv' > rows.csv
+          if [ ! -s rows.csv ]; then
+            echo "::error::没有读到任何附件，本次不写入"
+            exit 1
+          fi
+
+          # 2. 取出 stats 分支，第一次运行时新建
+          gh auth setup-git
+          git init -q data
+          cd data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          heads=$(git ls-remote --heads origin "refs/heads/$BRANCH")
+          if [ -n "$heads" ]; then
+            git fetch -q origin "refs/heads/$BRANCH"
+            git checkout -q -B "$BRANCH" FETCH_HEAD
+          else
+            git checkout -q --orphan "$BRANCH"
+          fi
+
+          # 3. 写入今天的数据，同一天重复运行时覆盖当天的记录
+          [ -f "$CSV" ] || echo "date,tag,asset,downloads" > "$CSV"
+          awk -F, -v d="$today" '$1 != d' "$CSV" > ../new.csv
+          sed "s/^/$today,/" ../rows.csv >> ../new.csv
+          mv ../new.csv "$CSV"
+
+          # 4. 提交
+          git add "$CSV"
+          if git diff --cached --quiet; then
+            echo "今天的数据没有变化"
+          else
+            git commit -q -m "stats: $today"
+            git push -q origin "HEAD:refs/heads/$BRANCH"
+          fi
+
+          # 5. 在运行页面显示合计
+          total=$(awk -F, '{ s += $NF } END { print s }' ../rows.csv)
+          {
+            echo "### $today 累计下载 $total 次"
+            echo '```'
+            cat ../rows.csv
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # 公开仓库 60 天没有活动时，GitHub 会停掉定时任务；重新启用一次可以续期
+      - name: Keep schedule enabled
+        if: always()
+        continue-on-error: true
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/download-stats.yml/enable"
