@@ -205,6 +205,45 @@ def test_selecting_reference_text_maps_to_footprint(with_parent):
     assert uids == {"uid-R2"} and kinds == {"Field": 1}
 
 
+def _live_board(selected):
+    """kipy's own Board, with a KiCad that has `selected` (kipy objects) selected."""
+    from kipy.board import Board
+    from kipy.proto.common.types import base_types_pb2 as bt
+
+    class Client:
+        def send(self, cmd, resp_type):
+            assert type(cmd).__name__ == "GetSelection"
+            r = resp_type()
+            for item in selected:
+                r.items.add().Pack(item.proto)
+            return r
+    return Board(Client(), bt.DocumentSpecifier())
+
+
+def test_selected_texts_and_pads_count_as_their_footprint():
+    """kipy 0.9.3 can't read a selection with a reference in it: selecting only
+    references looked like an empty selection, and the whole board was processed."""
+    from kipy.board_types import BoardText
+    from auto_silkscreen import menu
+    fps = [make_chip(f"R{i}", 5, 4 * i) for i in range(1, 6)]
+    value = Field(proto=fps[1].value_field.proto)
+    value.text._proto.parent.value = fps[1].id.value
+    text, pad = BoardText(), Pad(proto=fps[3].definition.pads[0].proto)
+    text._proto.parent.value = fps[2].id.value
+    pad._proto.parent.value = fps[3].id.value
+    selected = [_field_copy(fps[0], True), value, text, pad, fps[4]]
+
+    for n, item in enumerate(selected):
+        uids, _ = kicad_io.selected_footprint_uids(_live_board([item]))
+        assert uids == {fps[n].id.value}
+    board = _live_board(selected + selected[:1])                    # a part and its reference count once
+    uids, kinds = kicad_io.selected_footprint_uids(board)
+    assert uids == {fp.id.value for fp in fps}
+    assert kinds == {"Field": 3, "BoardText": 1, "Pad": 1, "FootprintInstance": 1}
+    assert menu.selection_summary(board) == (5, "Selected: 5 → only these are processed")
+    assert menu.selection_summary(_live_board([])) == (0, "Nothing selected → whole board")
+
+
 def _plugin_env(monkeypatch, tmp_path, board):
     class K(FakeKiCad):
         def get_board(self):

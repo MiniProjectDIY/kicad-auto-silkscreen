@@ -1071,6 +1071,23 @@ def _parent_uid(item) -> Optional[str]:
     return p.value if p is not None and getattr(p, "value", "") else None
 
 
+def _selection(board, types) -> list:
+    """board.get_selection() that also works with texts of footprints. kipy 0.9.3
+    (0.8.0 didn't) raises an AssertionError for the whole selection if there is a
+    reference or value in it: its Field class doesn't count as a board item."""
+    try:
+        from kipy.board_types import unwrap
+        from kipy.proto.common.commands import editor_commands_pb2 as ec
+        doc, client = board._doc, board._kicad
+    except (ImportError, AttributeError) as e:
+        log.debug("reading the selection with kipy (%s)", e)
+        return list(board.get_selection(types=types))
+    command = ec.GetSelection()
+    command.header.document.CopyFrom(doc)
+    command.types.extend(types)
+    return [unwrap(item) for item in client.send(command, ec.SelectionResponse).items]
+
+
 def selected_footprint_uids(board, parts: Sequence[Part] = ()) -> Tuple[Set[str], Dict[str, int]]:
     """Footprints to process from the current selection.
 
@@ -1083,11 +1100,10 @@ def selected_footprint_uids(board, parts: Sequence[Part] = ()) -> Tuple[Set[str]
     from kipy.proto.common.types.enums_pb2 import KiCadObjectType as K
 
     try:
-        items = board.get_selection(types=[K.KOT_PCB_FOOTPRINT, K.KOT_PCB_FIELD,
-                                           K.KOT_PCB_PAD, K.KOT_PCB_TEXT])
+        items = _selection(board, [K.KOT_PCB_FOOTPRINT, K.KOT_PCB_FIELD, K.KOT_PCB_PAD, K.KOT_PCB_TEXT])
     except Exception as e:
-        log.warning("get_selection(fields/pads) failed (%s); retrying with footprints only", e)
-        items = board.get_selection(types=[K.KOT_PCB_FOOTPRINT])
+        log.warning("reading selected texts and pads failed (%r); retrying with footprints only", e)
+        items = _selection(board, [K.KOT_PCB_FOOTPRINT])
 
     ref_to_uid = {p.ref: p.uid for p in parts}
     uids: Set[str] = set()
