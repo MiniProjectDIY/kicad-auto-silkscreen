@@ -8,6 +8,7 @@ save that as a snapshot and iterate on algorithms offline without KiCad.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -112,6 +113,15 @@ class BoardModel:
 
     def part_by_ref(self, ref: str) -> Optional[Part]:
         return next((p for p in self.parts if p.ref == ref), None)
+
+    def duplicate_refs(self) -> Dict[str, int]:
+        """Designators that more than one part has, with the number of these parts."""
+        return {ref: n for ref, n in Counter(p.ref for p in self.parts).items() if n > 1}
+
+    def parts_by_ref(self) -> Dict[str, Part]:
+        """Without the parts that share a designator, which would be mixed up."""
+        duplicates = self.duplicate_refs()
+        return {p.ref: p for p in self.parts if p.ref not in duplicates}
 
     def to_json(self, path) -> None:
         data = {

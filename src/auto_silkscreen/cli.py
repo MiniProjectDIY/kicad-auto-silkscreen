@@ -21,7 +21,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional, Set, Tuple
 
 from . import __version__, progress
 from .config import PlacerConfig, read_json
@@ -208,12 +208,35 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 3
 
 
+def _scope(args, board, footprints=None) -> Tuple[Optional[Set[str]], str]:
+    """uids of the footprints to work on, or None for the whole board. The text is
+    empty, or says why there is nothing to do."""
+    from .kicad_io import selected_footprint_uids
+    if args.scope == "all":
+        return None, ""
+    uids, kinds = selected_footprint_uids(board, footprints)
+    names = sorted(footprints[u].reference_field.text.value for u in uids if u in footprints) if footprints else []
+    log.info("selection: %s -> %s", kinds or "nothing",
+             ", ".join(names) or (f"{len(uids)} footprints" if uids else "no footprint"))
+    problem = ""
+    if uids:
+        return uids, ""
+    if kinds:                    # not the whole board: the user wanted to work on something in particular
+        problem = N_("There is no part in the selection, so nothing was changed.\nSelect parts or their references "
+                     "to process only those, or clear the selection to process the whole board.")
+    elif args.scope == "selection":
+        problem = N_("Nothing is selected. Select a footprint, its reference text or a pad, then run this again.")
+    if problem:
+        log.error(problem.replace("\n", " "))
+    return None, tr(problem) if problem else ""
+
+
 def _main(args) -> int:
     t0 = time.perf_counter()
     live = args.from_snapshot is None
     only = None
     if live:
-        from .kicad_io import KiCadReader, apply_placements, connect, selected_footprint_uids
+        from .kicad_io import KiCadReader, apply_placements, connect
         kicad = connect(args.socket, args.token)
         board = kicad.get_board()
         cfg = _load_config(args, _project_dir(board))
@@ -233,16 +256,11 @@ def _main(args) -> int:
         model.to_json(dump)
         log.info("snapshot written to %s", dump)
 
-    if live and args.scope != "all":
-        sel, kinds = selected_footprint_uids(board, model.parts)
-        names = sorted(p.ref for p in model.parts if p.uid in sel)
-        log.info("selection: %s -> %s", kinds or "nothing", ", ".join(names) or "no footprint")
-        if sel:
-            only = sel
-        elif args.scope == "selection":
-            msg = N_("Nothing is selected. Select a footprint, its reference text or a pad, then run this again.")
-            log.error(msg)
-            _notify("Auto Silkscreen", tr(msg))
+    if live:
+        only, problem = _scope(args, board, reader.footprints)
+        if problem:
+            progress.finish()
+            _notify("Auto Silkscreen", problem)
             return 2
     log.info("scope: %s", "selection" if only else "whole board")
 
@@ -273,7 +291,7 @@ def _main(args) -> int:
     summary = tr("Scope: {scope}\nPlaced: {placed}, failed: {failed}, skipped: {skipped}\nReferences changed: {n}",
                  scope=scope_name(len(only or ())), placed=len(result.placed), failed=len(result.failed),
                  skipped=len(result.skipped), n=n)
-    summary += failure_summary(result.failed, cfg)
+    summary += duplicates_summary(result.duplicates) + failure_summary(result.failed, cfg)
     if PLUGIN_MODE or args.dump:
         report = Path(args.dump).with_name(FAILURES_FILE) if args.dump else PLUGIN_ROOT / FAILURES_FILE
         write_failure_report(report, model, result.placements, len(only or ()))
@@ -343,6 +361,19 @@ def failures_main(argv: Optional[List[str]] = None) -> int:
         return 3
 
 
+def _names(refs: List[str]) -> str:
+    return ", ".join(refs[:15]) + (" …" if len(refs) > 15 else "")
+
+
+def duplicates_summary(duplicates: Dict[str, int]) -> str:
+    """Parts that were skipped because they share a designator."""
+    if not duplicates:
+        return ""
+    return "\n" + tr("⚠ Skipped, more than one part has this reference ({n}): {refs}\n  Give every part its own "
+                     "reference, then run this again.",
+                     n=len(duplicates), refs=_names([f"{ref} ×{n}" for ref, n in duplicates.items()]))
+
+
 def failure_summary(failed, cfg) -> str:
     """Unplaced refs grouped by what happened to them."""
     if not failed:
@@ -357,17 +388,15 @@ def failure_summary(failed, cfg) -> str:
         else:
             kept.append(p.ref)
 
-    def names(refs):
-        return ", ".join(refs[:15]) + (" …" if len(refs) > 15 else "")
     out = []
     if misleading:
         out.append("\n" + tr("⚠ Adjust by hand ({n}): {refs}\n  No position found, and the current one is closer "
                              "to another part and gets misread. Not moved.",
-                             n=len(misleading), refs=names(misleading)))
+                             n=len(misleading), refs=_names(misleading)))
     if kept:
-        out.append("\n" + tr("Position kept ({n}): {refs}", n=len(kept), refs=names(kept)))
+        out.append("\n" + tr("Position kept ({n}): {refs}", n=len(kept), refs=_names(kept)))
     if hidden:
-        out.append("\n" + tr("Hidden ({n}): {refs}", n=len(hidden), refs=names(hidden)))
+        out.append("\n" + tr("Hidden ({n}): {refs}", n=len(hidden), refs=_names(hidden)))
     return "".join(out)
 
 
@@ -459,21 +488,17 @@ def restore_main(argv: Optional[List[str]] = None) -> int:
 def _restore(args) -> int:
     from .kicad_io import write_warning
     from .kicad_io import (KiCadReader, apply_placements, connect, find_references_to_restore,
-                           restore_reference, restore_references, selected_footprint_uids)
+                           restore_reference, restore_references)
     t0 = time.perf_counter()
     kicad = connect(args.socket, args.token)
     board = kicad.get_board()
     cfg = SettingsStore(PLUGIN_ROOT, _project_dir(board)).effective()
     from . import kicad_io as _kio; _kio.PROTECT_FOOTPRINTS = cfg.protect_footprints
 
-    scope = None
-    if args.scope != "all":
-        sel, _ = selected_footprint_uids(board, [])
-        if sel:
-            scope = sel
-        elif args.scope == "selection":
-            _notify("Auto Silkscreen", tr("No footprint or reference is selected."))
-            return 2
+    scope, problem = _scope(args, board)
+    if problem:
+        _notify("Auto Silkscreen", problem)
+        return 2
     items, fps = find_references_to_restore(board, scope)
     log.info("scope: %s; found %d references to restore: %s",
              f"selection ({len(scope)})" if scope else "whole board", len(items),
@@ -526,8 +551,9 @@ def _restore(args) -> int:
                              also_changed=uids)
         placed_info = "\n" + tr("Placed automatically: {n}", n=len(result.placed))
         if result.failed:
-            refs = ", ".join(p.ref for p in result.failed[:15]) + (" …" if len(result.failed) > 15 else "")
-            placed_info += "\n" + tr("No position found (now visible, not moved): {refs}", refs=refs)
+            placed_info += "\n" + tr("No position found (now visible, not moved): {refs}",
+                                     refs=_names([p.ref for p in result.failed]))
+        placed_info += duplicates_summary(result.duplicates)
     else:
         n = restore_references(board, fps, chosen)
     log.info("restored %d references in %.1fs (one undo step)", n, time.perf_counter() - t0)

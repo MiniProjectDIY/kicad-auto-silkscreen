@@ -115,6 +115,7 @@ class RunResult:
     seconds: float
     strategy: str
     violations: List[str] = field(default_factory=list)
+    duplicates: Dict[str, int] = field(default_factory=dict)    # skipped designators -> parts that have it
 
     @property
     def placed(self) -> List[Placement]:
@@ -132,6 +133,9 @@ class RunResult:
             f"skipped={len(self.skipped)}  time={self.seconds:.2f}s",
             "by direction: " + (", ".join(f"{k}={v}" for k, v in dirs.most_common()) or "-"),
         ]
+        if self.duplicates:
+            lines.append("skipped, designator used more than once: "
+                         + ", ".join(f"{ref} ({n} parts)" for ref, n in self.duplicates.items()))
         if self.failed:
             lines.append("unplaced:")
             lines += [f"  {p.ref:<8} {p.note}" for p in self.failed]
@@ -143,9 +147,13 @@ class RunResult:
 
 def select_parts(board: BoardModel, cfg: PlacerConfig,
                  only_uids: Optional[Set[str]] = None):
-    """Split parts into (to_place, fixed). Fixed refs stay where they are."""
+    """Split parts into (to_place, fixed). Fixed refs stay where they are.
+
+    Everything after this tells parts apart by their designator, so parts that
+    share one are not placed. `duplicates` has those that would have been."""
     sides = {Side(s) for s in cfg.sides}
     to_place, fixed, skipped = [], [], []
+    shared, duplicates = board.duplicate_refs(), {}
     for p in board.parts:
         reason = None
         if only_uids is not None and p.uid not in only_uids:
@@ -156,13 +164,16 @@ def select_parts(board: BoardModel, cfg: PlacerConfig,
             reason = "hidden"
         elif cfg.skip_locked and p.locked:
             reason = "locked"
+        elif p.ref in shared:
+            reason = "designator used more than once"
+            duplicates[p.ref] = shared[p.ref]
         if reason:
             fixed.append(p)
             if only_uids is None or p.uid in only_uids:
                 skipped.append(f"{p.ref} ({reason})")
         else:
             to_place.append(p)
-    return to_place, fixed, skipped
+    return to_place, fixed, skipped, {ref: duplicates[ref] for ref in sorted(duplicates, key=_natural_key)}
 
 
 def build_index(board: BoardModel, fixed: List[Part], cell: float = 2.0) -> GridIndex:
@@ -1047,8 +1058,8 @@ def align_labels(ctx: PlacementContext, cfg: PlacerConfig, parts: Dict[str, Part
     number of mismatches drops and the labels' total cost rises by no more than
     `align_extra_cost`."""
     by_ref = {pl.ref: pl for pl in placements}
-    all_parts = {p.ref: p for p in ctx.board.parts}
-    mates = alignment_mates(ctx.board.parts)
+    all_parts = ctx.board.parts_by_ref()
+    mates = alignment_mates(list(all_parts.values()))
 
     def rect_of(ref, over=None):
         pl = (over or {}).get(ref) or by_ref.get(ref)
@@ -1391,7 +1402,7 @@ def run(board: BoardModel, cfg: PlacerConfig,
         raise ValueError(f"Unknown order '{cfg.order}'. Available: {sorted(ORDERINGS)}")
     progress.phase(0.06, 0.09, tr("Preparing data…"))
     sanitize(board, cfg)
-    to_place, fixed, skipped = select_parts(board, cfg, only_uids)
+    to_place, fixed, skipped, duplicates = select_parts(board, cfg, only_uids)
     log.info("to place: %d  (fixed: %d)%s", len(to_place), len(fixed),
              "  refs: " + ", ".join(p.ref for p in to_place[:20]) if len(to_place) <= 20 else "")
     if skipped and len(skipped) <= 20:
@@ -1462,7 +1473,7 @@ def run(board: BoardModel, cfg: PlacerConfig,
     if len(to_place) <= SMALL_RUN:
         log_choices(ctx, strategy, by_part, placements)
     result = RunResult(placements, skipped, checker.stats,
-                       time.perf_counter() - t0, cfg.strategy)
+                       time.perf_counter() - t0, cfg.strategy, duplicates=duplicates)
     result.violations = validate(board, cfg, placements, fixed)
     explain_failures(ctx, strategy, by_part, placements)
     return result

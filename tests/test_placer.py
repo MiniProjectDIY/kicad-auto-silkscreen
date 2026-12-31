@@ -89,6 +89,27 @@ def test_unplaceable_part_is_reported():
     assert "outside_board" in res.failed[0].note or "edge" in res.failed[0].note
 
 
+def test_parts_that_share_a_designator_are_skipped():
+    """Both got the position of one of them."""
+    def board(names, hidden=False):
+        b = Builder(40, 30)
+        for name, x, y in zip(names, (10, 20, 30), (10, 10, 20)):
+            b.chip(name, x, y)
+        for i, p in enumerate(b.parts):
+            p.uid = f"uid-{i}"
+            p.visible = not (hidden and p.ref == "X")
+        return b.build()
+    m = board(["R1", "X", "X"])
+    for only, placed, skipped in ((None, ["R1"], 2), ({"uid-1"}, [], 1), ({"uid-0"}, ["R1"], 0)):
+        res = run(m, PlacerConfig(), only)
+        assert [p.ref for p in res.placements if p.ok] == placed and not res.failed and not res.violations
+        assert res.skipped == ["X (designator used more than once)"] * skipped
+        assert res.duplicates == ({"X": 2} if skipped else {})
+        assert ("X (2 parts)" in res.report()) == bool(skipped)
+    assert run(board(["R1", "X", "X"], hidden=True), PlacerConfig()).duplicates == {}     # not placed anyway
+    assert len(run(board(["R1", "X", "Y"]), PlacerConfig()).placed) == 3
+
+
 def test_dense_grid_performance_and_validity():
     b = Builder(60, 60)
     n = 0

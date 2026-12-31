@@ -335,7 +335,7 @@ class KiCadReader:
         cfg = self.cfg
         parts: List[Part] = []
         obstacles: List[Obstacle] = []
-        pad_items: List[Tuple[object, Optional[Side], str, float]] = []
+        pad_items: List[tuple] = []          # (pad, side, ref, uid of the footprint, mask margin, mask openings)
         board_mask = self._board_mask_expansion() if cfg.pad_include_mask else 0.0
         mask_stats = {"override": 0, "tented": 0, "mask_layers_seen": 0}
 
@@ -366,7 +366,7 @@ class KiCadReader:
                 margin = (self._pad_mask_margin(pad, fp_mask, board_mask, mask_stats)
                           if cfg.pad_include_mask else 0.0)
                 pside = self._pad_side(pad, side)
-                pad_items.append((pad, pside, ref, margin, self._mask_openings(pad, pside, mask_stats)))
+                pad_items.append((pad, pside, ref, uid, margin, self._mask_openings(pad, pside, mask_stats)))
 
             # other visible texts/fields of this footprint on silkscreen
             for t in self._footprint_silk_texts(fp, silk):
@@ -378,27 +378,27 @@ class KiCadReader:
 
         # pads
         pad_boxes = self._bboxes([it[0] for it in pad_items], fallback=self._pad_fallback)
-        pad_rect_by_ref: Dict[str, List[Rect]] = {}
+        pad_rects: Dict[str, List[Rect]] = {}       # by uid, like masked_only: designators may not be unique
         min_mask = max(cfg.mask_expansion_min, 0.0) if cfg.pad_include_mask else 0.0
         # If KiCad reported no mask layer on any pad, the layer sets can't be
         # trusted for this; then every pad counts as opened (old behaviour).
         trust_layers = mask_stats["mask_layers_seen"] > 0
         if cfg.pad_include_mask and not trust_layers and pad_items:
             log.warning("no pad reports a solder mask layer; treating all pads as having an opening")
-        masked_only: Dict[str, bool] = {}           # ref -> all pads covered by mask
+        masked_only: Dict[str, bool] = {}           # uid -> all pads covered by mask
         skipped = 0
-        for (pad, pside, ref, margin, openings), r in zip(pad_items, pad_boxes):
+        for (pad, pside, ref, uid, margin, openings), r in zip(pad_items, pad_boxes):
             if r is None:
                 continue
-            pad_rect_by_ref.setdefault(ref, []).append(r)      # copper, for courtyard fallback
+            pad_rects.setdefault(uid, []).append(r)      # copper, for courtyard fallback
             if not cfg.pad_include_mask or not trust_layers:
                 openings = {pside} if pside is not None else {None}
             if not openings:
                 # covered by solder mask: silkscreen on top is fine, like a trace
                 skipped += 1
-                masked_only.setdefault(ref, True)
+                masked_only.setdefault(uid, True)
                 continue
-            masked_only[ref] = False
+            masked_only[uid] = False
             grow = 0.0 if margin is None else max(margin, min_mask)
             rr = r.inflate(grow) if grow > 0 else r
             for oside in openings:
@@ -411,13 +411,13 @@ class KiCadReader:
         # parts without a courtyard: use pads (+0.25 mm), then the footprint bbox
         for p in parts:
             if p.meta.get("no_courtyard"):
-                pr = Rect.union_all(pad_rect_by_ref.get(p.ref, []))
+                pr = Rect.union_all(pad_rects.get(p.uid, []))
                 if pr is not None:
                     p.courtyard = pr.inflate(0.25)
                     p.meta["courtyard_source"] = "pads"
             if p.courtyard is None:
                 continue
-            if cfg.pad_include_mask and masked_only.get(p.ref):
+            if cfg.pad_include_mask and masked_only.get(p.uid):
                 # every pad is under solder mask (net ties, mask-covered pads):
                 # nothing there that silkscreen could collide with
                 p.meta["courtyard_ignored"] = "all pads covered by solder mask"
@@ -1088,13 +1088,19 @@ def _selection(board, types) -> list:
     return [unwrap(item) for item in client.send(command, ec.SelectionResponse).items]
 
 
-def selected_footprint_uids(board, parts: Sequence[Part] = ()) -> Tuple[Set[str], Dict[str, int]]:
+def selected_footprint_uids(board, footprints: Optional[Dict[str, object]] = None
+                            ) -> Tuple[Set[str], Dict[str, int]]:
     """Footprints to process from the current selection.
 
     Accepts selected footprints, but also their reference/value texts, other
     footprint texts and pads, which are mapped to their parent footprint (via
     the API's parent id when available, else by matching the designator).
-    Returns (uids, counts of selected item types) for logging.
+    `footprints` (uid -> footprint) are those of the board; if they are not
+    given, KiCad is asked for them when they are needed.
+
+    Returns (uids, counts of selected item types). Counts without uids: something
+    is selected, but no part. That is not the same as an empty selection, which
+    stands for the whole board, so an unreadable selection raises an error.
     """
     from kipy.board_types import BoardText, Field, FootprintInstance, Pad
     from kipy.proto.common.types.enums_pb2 import KiCadObjectType as K
@@ -1104,8 +1110,19 @@ def selected_footprint_uids(board, parts: Sequence[Part] = ()) -> Tuple[Set[str]
     except Exception as e:
         log.warning("reading selected texts and pads failed (%r); retrying with footprints only", e)
         items = _selection(board, [K.KOT_PCB_FOOTPRINT])
+        if not items:
+            raise RuntimeError(tr("The selection could not be read, so nothing was changed. Select the parts "
+                                  "themselves instead of their texts, then run this again. ({error})",
+                                  error=str(e) or type(e).__name__)) from e
 
-    ref_to_uid = {p.ref: p.uid for p in parts}
+    ref_to_uid: Dict[str, str] = {}
+
+    def on_board() -> Dict[str, object]:
+        nonlocal footprints
+        if footprints is None:
+            footprints = {fp.id.value: fp for fp in board.get_footprints()}
+        return footprints
+
     uids: Set[str] = set()
     kinds: Dict[str, int] = {}
     for it in items:
@@ -1113,13 +1130,17 @@ def selected_footprint_uids(board, parts: Sequence[Part] = ()) -> Tuple[Set[str]
         if isinstance(it, FootprintInstance):
             uids.add(it.id.value)
             continue
-        uid = None
-        if isinstance(it, Field):
-            uid = _parent_uid(it.text) or ref_to_uid.get(it.text.value)
-        elif isinstance(it, BoardText):
-            uid = _parent_uid(it) or ref_to_uid.get(it.value)
-        elif isinstance(it, Pad):
-            uid = _parent_uid(it)
+        if not isinstance(it, (Field, BoardText, Pad)):
+            continue
+        text = it.text if isinstance(it, Field) else it
+        uid = _parent_uid(text)
+        if uid:
+            if isinstance(it, BoardText) and uid not in on_board():
+                uid = None                  # a text of the board itself: its parent is the board
+        elif not isinstance(it, Pad):       # KiCad before 10.0.6 doesn't tell the parent
+            if not ref_to_uid:
+                ref_to_uid.update((fp.reference_field.text.value, u) for u, fp in on_board().items())
+            uid = ref_to_uid.get(text.value)
         if uid:
             uids.add(uid)
     return uids, kinds

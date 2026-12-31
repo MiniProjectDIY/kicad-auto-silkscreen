@@ -126,7 +126,7 @@ class LegibilityChecker:
         self.enabled = cfg.legibility
         self.tol = cfg.assoc_tolerance
         self.index = index
-        self.parts = {p.ref: p for p in board.parts}
+        self.parts = board.parts_by_ref()
         self.groups: Dict[str, frozenset] = {}      # ref -> refs whose labels were placed as one block
         self.group_gap: Dict[str, float] = {}       # ref -> distance between its strip and the row
         # only parts whose label is (or will be) shown can be confused with
@@ -240,7 +240,7 @@ class PlacementContext:
 
     def part_named(self, ref: str) -> Optional[Part]:
         if self._parts is None:
-            self._parts = {p.ref: p for p in self.board.parts}
+            self._parts = self.board.parts_by_ref()
         return self._parts.get(ref)
 
     def relative_position_penalty(self, part: Part, rect: Rect) -> float:

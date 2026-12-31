@@ -200,21 +200,23 @@ def test_selecting_reference_text_maps_to_footprint(with_parent):
     fps = [make_chip("R1", 5, 5), make_chip("R2", 5, 9)]
     board = SelBoard(fps, shapes=board_with_edges([]).shapes,
                      selection=[_field_copy(fps[1], with_parent)])
-    model = KiCadReader(FakeKiCad(), board, PlacerConfig()).read()
-    uids, kinds = kicad_io.selected_footprint_uids(board, model.parts)
-    assert uids == {"uid-R2"} and kinds == {"Field": 1}
+    reader = KiCadReader(FakeKiCad(), board, PlacerConfig())
+    reader.read()
+    for footprints in (reader.footprints, None):                    # None: asks KiCad for them
+        uids, kinds = kicad_io.selected_footprint_uids(board, footprints)
+        assert uids == {"uid-R2"} and kinds == {"Field": 1}
 
 
-def _live_board(selected):
-    """kipy's own Board, with a KiCad that has `selected` (kipy objects) selected."""
+def _live_board(selected, fps=()):
+    """kipy's own Board, with a KiCad that has `selected` (kipy objects) selected
+    and the footprints `fps` on the board."""
     from kipy.board import Board
     from kipy.proto.common.types import base_types_pb2 as bt
 
     class Client:
         def send(self, cmd, resp_type):
-            assert type(cmd).__name__ == "GetSelection"
             r = resp_type()
-            for item in selected:
+            for item in {"GetSelection": selected, "GetItems": fps}[type(cmd).__name__]:
                 r.items.add().Pack(item.proto)
             return r
     return Board(Client(), bt.DocumentSpecifier())
@@ -234,9 +236,9 @@ def test_selected_texts_and_pads_count_as_their_footprint():
     selected = [_field_copy(fps[0], True), value, text, pad, fps[4]]
 
     for n, item in enumerate(selected):
-        uids, _ = kicad_io.selected_footprint_uids(_live_board([item]))
+        uids, _ = kicad_io.selected_footprint_uids(_live_board([item], fps))
         assert uids == {fps[n].id.value}
-    board = _live_board(selected + selected[:1])                    # a part and its reference count once
+    board = _live_board(selected + selected[:1], fps)               # a part and its reference count once
     uids, kinds = kicad_io.selected_footprint_uids(board)
     assert uids == {fp.id.value for fp in fps}
     assert kinds == {"Field": 3, "BoardText": 1, "Pad": 1, "FootprintInstance": 1}
@@ -266,6 +268,93 @@ def test_plugin_run_selected_field_moves_only_that_ref(monkeypatch, tmp_path):
     assert (tmp_path / "last_board.json").exists()
     assert fps[0].reference_field.text.position.y == before_r1          # R1 untouched
     assert fps[1].reference_field.text.position.y / 1e6 < 9 - 0.75       # R2 moved above
+
+
+def _board_text(parent, value="REV A"):
+    from kipy.board_types import BoardText
+    text = BoardText()
+    text.value = value
+    if parent:
+        text._proto.parent.value = parent
+    return text
+
+
+# KiCad gives the board as the parent of its own texts, before 10.0.6 it gave none
+@pytest.mark.parametrize("parent", ["", "uid-of-the-board"])
+def test_a_text_of_the_board_is_not_a_part(monkeypatch, tmp_path, parent):
+    """The menu said "Selected: 1", then nothing or the whole board was processed."""
+    from auto_silkscreen import menu
+    fps = [make_chip("R1", 5, 5), make_chip("R2", 5, 9)]
+    text = _board_text(parent)
+    live = _live_board([text], fps)
+    assert kicad_io.selected_footprint_uids(live) == (set(), {"BoardText": 1})
+    assert menu.selection_summary(live) == (0, "No part in the selection → nothing to process")
+    assert menu.selection_summary(_live_board([text, fps[0]], fps))[0] == 1
+    if parent:                                                      # the same text as a reference is no reference
+        assert kicad_io.selected_footprint_uids(_live_board([_board_text(parent, "R1")], fps))[0] == set()
+
+    fps[1].reference_field.visible = False                          # something to restore
+    board = SelBoard(fps, shapes=board_with_edges([]).shapes, selection=[text])
+    _plugin_env(monkeypatch, tmp_path, board)
+    said = []
+    monkeypatch.setattr(cli, "_notify", lambda title, message, error=False: said.append(message))
+    assert cli.main([]) == 2 and cli.restore_main(["--no-dialog"]) == 2
+    assert board.updated == [] and board.commits == []
+    assert len(said) == 2 and all("no part in the selection" in m for m in said)
+    for name in ("last_run.log", "last_restore.log"):
+        assert "no part in the selection" in (tmp_path / name).read_text("utf-8")
+    assert cli.main(["--all"]) == 0 and len(board.updated) == 1     # R1; R2 is hidden
+
+
+def test_an_unreadable_selection_is_not_an_empty_one(monkeypatch, tmp_path):
+    from auto_silkscreen import menu
+    from kipy.proto.common.types.enums_pb2 import KiCadObjectType as K
+    fps = [make_chip("R1", 5, 5), make_chip("R2", 5, 9)]
+    board = SelBoard(fps, shapes=board_with_edges([]).shapes)
+
+    def get_selection(types):
+        if K.KOT_PCB_FIELD in types:
+            raise AssertionError                                    # like kipy 0.9.3, no message
+        return board.selection
+    board.get_selection = get_selection
+    _plugin_env(monkeypatch, tmp_path, board)
+    assert menu.selection_summary(board) == (0, "Could not read the selection")
+    assert cli.main([]) == 3 and board.updated == []
+    assert "could not be read, so nothing was changed" in (tmp_path / "last_run.log").read_text("utf-8")
+    board.selection = [fps[1]]                                      # parts themselves can still be read
+    assert cli.main([]) == 0 and [fp.id.value for fp in board.updated] == ["uid-R2"]
+
+
+def test_parts_with_the_same_designator_are_reported_and_not_moved(monkeypatch, tmp_path):
+    fps = [make_chip("R1", 5, 5), make_chip("R2", 5, 9), make_chip("R2", 14, 9)]
+    fps[2].id.value = "uid-other-R2"
+    before = [(fp.reference_field.text.position.x, fp.reference_field.text.position.y) for fp in fps]
+    board = SelBoard(fps, shapes=board_with_edges([]).shapes)
+    _plugin_env(monkeypatch, tmp_path, board)
+    said = []
+    monkeypatch.setattr(cli, "_notify", lambda title, message, error=False: said.append(message))
+    assert cli.main([]) == 0
+    assert [fp.id.value for fp in board.updated] == ["uid-R1"]
+    after = [(fp.reference_field.text.position.x, fp.reference_field.text.position.y) for fp in fps]
+    assert after[0] != before[0] and after[1:] == before[1:]
+    assert "more than one part has this reference (1): R2 ×2" in said[0]
+    assert "designator used more than once: R2 (2 parts)" in (tmp_path / "last_run.log").read_text("utf-8")
+
+    fps[2].reference_field.visible = False                          # shown again, but not placed
+    assert cli.restore_main(["--no-dialog"]) == 0
+    assert fps[2].reference_field.visible and "R2 ×2" in said[1]
+    assert (fps[2].reference_field.text.position.x, fps[2].reference_field.text.position.y) == before[2]
+
+
+def test_pads_belong_to_their_own_part_if_designators_repeat():
+    """The pads of both parts together gave one courtyard across the board."""
+    fps = [make_chip("R2", 3, 5), make_chip("R2", 17, 5)]
+    fps[1].id.value = "uid-other-R2"
+    for fp in fps:
+        fp.definition.items = fp.definition.pads                    # no courtyard: made from the pads
+    model = KiCadReader(FakeKiCad(), board_with_edges(fps), PlacerConfig()).read()
+    assert [p.meta["courtyard_source"] for p in model.parts] == ["pads", "pads"]
+    assert [round(p.courtyard.cx) for p in model.parts] == [3, 17] and all(p.courtyard.w < 4 for p in model.parts)
 
 
 def test_plugin_run_logs_exceptions(monkeypatch, tmp_path):

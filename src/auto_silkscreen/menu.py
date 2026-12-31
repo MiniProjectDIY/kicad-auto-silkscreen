@@ -28,17 +28,18 @@ ITEMS = [
 ]
 
 
-def selection_summary(board, parts=()) -> Tuple[int, str]:
-    """(count, text) describing what the next action will work on."""
+def selection_summary(board) -> Tuple[int, str]:
+    """(number of selected parts, text) describing what the next action will work on."""
     from .kicad_io import selected_footprint_uids
     try:
-        uids, kinds = selected_footprint_uids(board, parts)
+        uids, kinds = selected_footprint_uids(board)
     except Exception as e:
         log.warning("could not read selection: %s", e)
-        return 0, tr("Scope: whole board")
-    n = len(uids) or sum(kinds.values())
-    if n:
-        return n, tr("Selected: {n} → only these are processed", n=n)
+        return 0, tr("Could not read the selection")
+    if uids:
+        return len(uids), tr("Selected: {n} → only these are processed", n=len(uids))
+    if kinds:
+        return 0, tr("No part in the selection → nothing to process")
     return 0, tr("Nothing selected → whole board")
 
 
@@ -102,7 +103,7 @@ def open_file(path: Path) -> None:
 
 def menu_main(runners: dict, plugin_root: Path, connect: Callable) -> int:
     """`runners` maps item ids to zero-arg callables returning an exit code."""
-    header = tr("Scope: whole board")
+    header = tr("Could not read the selection")
     try:
         board = connect().get_board()
         _, header = selection_summary(board)

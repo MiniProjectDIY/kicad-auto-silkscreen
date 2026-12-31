@@ -47,6 +47,7 @@ The toolbar then has a single **Auto Silkscreen** button. It opens a menu at the
 
 **What gets processed**: if parts are selected (the footprint, its reference text or a pad), only those; otherwise
 the whole board. The first line of the menu shows it, for example "Selected: 3 → only these are processed".
+If only texts of the board itself are selected, nothing is changed.
 
 > `plugin.json` has no dropdown menus: each action of an IPC plugin can only be one toolbar button, so the plugin
 > opens the menu itself. Placing, showing hidden references and the settings are also registered as actions of
@@ -164,7 +165,8 @@ neighbouring courtyards. To ignore courtyards completely, add `"courtyard"` to `
 
 References that are not processed: hidden ones, ones that are not on a silkscreen layer (moved to Fab, say), those
 on a side that is turned off, and those of locked footprints with `skip_locked=true`. They stay as they are and
-count as obstacles.
+count as obstacles. So do references that more than one part has: the result window lists them, so that they can be
+corrected.
 
 References that could not be placed and keep their position are obstacles as well: placed references that overlap
 them are taken up and placed again (up to 6 rounds). If a conflict remains after that, the reference goes back to
