@@ -78,7 +78,9 @@ def run_tests() -> bool:
         print("tests: NOT RUN, this Python has no pytest")
         return True
     print("tests:", flush=True)
-    return subprocess.run([sys.executable, "-m", "pytest", "-q", "tests"], cwd=ROOT).returncode == 0
+    # in a venv of KiCad's Python on Windows, a child has no stdout unless a handle is set, and pytest exits at once
+    return subprocess.run([sys.executable, "-m", "pytest", "-q", "tests"], cwd=ROOT,
+                          stdin=subprocess.DEVNULL).returncode == 0
 
 
 def changes() -> str:
