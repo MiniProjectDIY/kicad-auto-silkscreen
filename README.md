@@ -8,7 +8,7 @@ parts, existing silkscreen, other references and the board edge. All changes are
 a single Ctrl+Z takes everything back.
 
 > Status: tested on a real board (231 footprints) with KiCad 10.0.9 on Windows and, in a virtual
-> display, on Linux (Debian 13). Not tried on macOS yet.
+> display, on Linux (Debian 13). Also runs in KiCad 10.0.9 on macOS (Apple silicon).
 > Back up your PCB before the first run, or look at the result first with `--dry-run --preview`.
 
 ## Requirements

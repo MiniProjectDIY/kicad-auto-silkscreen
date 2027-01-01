@@ -109,6 +109,8 @@ Learned the hard way; most of it isn't documented. Check on a real KiCad before 
 - **Text size**: `get_text_extents` returns the layout box, much larger than the ink. Measure with `get_text_as_shapes`.
 - **Windows**: all KiCad processes share one pipe, `api.sock`. A leftover process without a window keeps it, and plugins
   of the next KiCad then talk to the wrong one (`api_owner.py`).
+- **macOS**: `wx.GUIEventLoop.Pending()` is always True and `Dispatch()` waits a second for an event, so
+  `while Pending(): Dispatch()` never ends. `ProgressWindow._pump()` uses `DispatchTimeout(0)` there.
 - `args` in `plugin.json` never reach Python plugins, so every action has its own entry script.
 - `kicad_io.py` uses private names of kipy: `board._doc`, `board._kicad`, `kipy.util.proto._any_urls`,
   `board_types._proto_to_object`, `._proto`. Look at these first when a new kicad-python breaks something.
@@ -170,7 +172,7 @@ Follow "Building and releasing" in the README. In addition:
 - Only footprints, their texts and pads are read from the selection. With nothing but tracks, vias or zones selected, it
   counts as empty, and the menu says "whole board".
 - On Linux, only tried in a virtual display (reading, writing, the menu, the settings; KiCad 10.0.9), not on a real
-  desktop. macOS wasn't tried.
+  desktop. On macOS, the user of one machine reported that it works (KiCad 10.0.9, arm64).
 - KiCad refills the zones when the references are written, so a saved board differs in the fills as well.
 - Not every setting is documented: the README table lacks `w_relpos`, `push_away`, `local_repair` and others, and
   `config.example.json` lacks those of the later passes. `config.py` has them all.

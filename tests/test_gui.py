@@ -307,6 +307,39 @@ def test_progress_window_updates_and_cancel_raises(app):
         win.close()
 
 
+@pytest.mark.parametrize("endless", [False, True])
+def test_progress_window_does_not_wait_for_events_on_macos(monkeypatch, endless):
+    """wxOSX: Pending() is always True and Dispatch() waits a second, so the
+    window used to hang before the board was read."""
+    from auto_silkscreen import gui
+
+    class MacLoop:
+        events = 3
+
+        def Pending(self):
+            return True
+
+        def Dispatch(self):
+            raise AssertionError("waits for an event")
+
+        def DispatchTimeout(self, ms):
+            assert ms == 0
+            if endless or self.events:
+                self.events -= 1
+                return 1
+            return -1
+
+    class App:
+        def ProcessPendingEvents(self):
+            pass
+
+    monkeypatch.setattr(gui.sys, "platform", "darwin")
+    win = gui.ProgressWindow.__new__(gui.ProgressWindow)
+    win.loop, win.app = MacLoop(), App()
+    win._pump()
+    assert endless or win.loop.events == 0
+
+
 def test_progress_ui_is_skipped_outside_plugin_mode(app):
     from auto_silkscreen import cli, progress
     with cli.progress_ui() as w:

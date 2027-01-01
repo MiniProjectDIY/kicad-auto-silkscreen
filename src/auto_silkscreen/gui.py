@@ -12,6 +12,8 @@ from __future__ import annotations
 import copy
 import logging
 import re
+import sys
+import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -838,6 +840,7 @@ class ProgressWindow:
     board before the run has finished)."""
 
     RANGE = 1000
+    MAX_PUMP = 0.2          # s; macOS: a steady stream of events must not hold up the run
 
     def __init__(self, title: str = "Auto Silkscreen", message: Optional[str] = None):
         from . import progress
@@ -856,8 +859,15 @@ class ProgressWindow:
         self._pump()
 
     def _pump(self) -> None:
-        while self.loop.Pending():
-            self.loop.Dispatch()
+        if sys.platform == "darwin":
+            # Pending() is always True there, and Dispatch() waits a second for
+            # an event. DispatchTimeout(0) returns 1 as long as it finds one.
+            end = time.monotonic() + self.MAX_PUMP
+            while self.loop.DispatchTimeout(0) == 1 and time.monotonic() < end:
+                pass
+        else:
+            while self.loop.Pending():
+                self.loop.Dispatch()
         self.app.ProcessPendingEvents()
 
     def update(self, frac: float, text: str) -> None:
