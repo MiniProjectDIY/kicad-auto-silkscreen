@@ -18,6 +18,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
+from .compact import compact
 from .config import PlacerConfig
 from .geometry import Rect
 from .i18n import N_, tr
@@ -1464,8 +1465,13 @@ def run(board: BoardModel, cfg: PlacerConfig,
         progress.phase(0.80, 0.90, tr("Fine-tuning far references"))
         placements = refine_relative_positions(ctx, cfg, by_part, placements)
     placements = second_look(ctx, strategy, by_part, placements)
+    if cfg.compact_crowded:
+        progress.phase(0.90, 0.92, tr("Rearranging crowded areas"))
+        reach = cfg.relpos_radius + 4.0
+        placements = compact(ctx, cfg, far_config(cfg) if cfg.far_search else cfg, by_part, placements,
+                             lambda by_ref, ref: _neighbours_still_legible(ctx, by_part, by_ref, by_part[ref], reach))
     if cfg.on_fail == "keep":
-        progress.phase(0.90, 0.93, tr("Checking for conflicts"))
+        progress.phase(0.92, 0.93, tr("Checking for conflicts"))
         placements = resolve_kept_failures(ctx, strategy, {p.ref: p for p in to_place}, placements)
         placements = make_room_for_misleading(ctx, strategy, by_part, placements)
 

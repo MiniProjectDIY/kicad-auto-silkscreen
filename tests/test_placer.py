@@ -799,7 +799,7 @@ def test_every_label_is_in_the_index_once_after_each_step(monkeypatch):
         monkeypatch.setattr(engine, name, wrapper)
 
     names = ("local_repair", "group_far", "far_search", "push_away", "relaxed_pass", "align_labels",
-             "refine_relative_positions")
+             "refine_relative_positions", "compact")
     for name in names:
         checked(name)
     for kw in (dict(ROW_CFG), dict(ROW_CFG, align_extra_cost=0.1)):          # aligned / given up
@@ -812,3 +812,60 @@ def test_alignment_leaves_a_whole_board_valid():
     m = BoardModel.from_json(FIXTURES / "group_r125.json")
     res = run(m, PlacerConfig(avoid_vias=False, far_max_gap=5.0))
     assert res.violations == [] and not res.failed
+
+
+# ---------------------------------------------------------------------------
+# Crowded areas are arranged anew (compact.py)
+# ---------------------------------------------------------------------------
+
+def _crowded():
+    """A dense field of chips, upright (|) and lying (-)."""
+    b = Builder(20, 20)
+    for iy, row in enumerate((
+            "C1- R2| C3- C4- C5|",
+            "R6- C7- R8| R9| R10-",
+            ". C11- R12| R13- R14-",
+            "C15- R16- R17- R18| C19-",
+            ". . C20| C21| .",
+    )):
+        for ix, chip in enumerate(row.split()):
+            if chip != ".":
+                b.chip(chip[:-1], 4 + ix * 2.6, 5 + iy * 2.1, 90 if chip[-1] == "|" else 0, "0402")
+    return b.build()
+
+
+def _distance(board, res):
+    return sum(pl.rect.gap_to(board.part_by_ref(pl.ref).courtyard) if pl.ok else 10.0 for pl in res.placements)
+
+
+def test_crowded_area_is_arranged_anew():
+    cfg = dict(place_rows=False)
+    m = _crowded()
+    off = run(make_copy(m), PlacerConfig(compact_crowded=False, **cfg))
+    on = run(m, PlacerConfig(**cfg))
+    assert off.violations == [] and on.violations == []
+    assert any(pl.direction.startswith("compact") for pl in on.placements)
+    assert len(on.failed) <= len(off.failed)
+    assert _distance(m, on) < _distance(m, off) - 1.0
+    again = run(make_copy(m), PlacerConfig(**cfg))
+    assert [(p.ref, p.rect.to_list(), p.angle) for p in again.placements] == \
+           [(p.ref, p.rect.to_list(), p.angle) for p in on.placements]
+
+
+def test_a_tidy_block_is_not_scattered():
+    """Breaking up a block is only worth it if its labels end up near their parts."""
+    from auto_silkscreen.compact import _Spot, _worth_splitting
+    from auto_silkscreen.model import Placement
+    parts = _crowded().parts_by_ref()
+    a, b = sorted(parts)[:2]
+
+    def label(ref, away):
+        c = parts[ref].courtyard
+        return Rect(c.x0, c.y0 - away - 1, c.x1, c.y0 - away)
+    old = {r: Placement(r, "", True, label(r, 6.0), group=(a, b)) for r in (a, b)}
+
+    def spots(*gaps):
+        return {r: _Spot(label(r, g), 0.0, "top", g, 0.0, 0.0, []) for r, g in zip((a, b), gaps)}
+    assert _worth_splitting(parts, old, spots(0.5, 3.5))
+    assert not _worth_splitting(parts, old, spots(3.2, 2.2))
+    assert not _worth_splitting(parts, old, {**spots(0.5, 0.5), b: None})

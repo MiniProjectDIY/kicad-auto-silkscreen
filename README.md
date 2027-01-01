@@ -149,6 +149,11 @@ courtyard to the smallest, so large parts get their position first):
 Once everything is placed, references in a poor position get a second look: positions that have become free, and
 gaps so narrow that the steps of the search miss them.
 
+Where references are still more than 2.5 mm from their part, or have no position, the references around them are
+taken up as well and arranged anew in many different orders (`compact_crowded`, on by default). Here references may
+be stacked like lines of text, in the order of the parts, even if one of them is then closer to the neighbour than to
+its own part. The new arrangement is only used if it is clearly better.
+
 Obstacles and their clearances (`clearance`, mm):
 
 | Kind | Source | Default |
@@ -249,10 +254,11 @@ The window saves to the two JSON files below. Later layers override earlier ones
 | `group_far`, `group_companions`, `group_max_gap` | References of adjacent parts that don't fit go to one free area nearby, arranged like the parts; small parts in between that would fit come along (on by default). The area is at most 6 mm from the parts; this limit also applies to the strips of `place_rows` |
 | `place_rows` | Place the references of parts in a row as one strip (on by default, see above). Has no effect with `keep_existing_if_valid` |
 | `far_search`, `far_max_gap` | Search further away for unplaced references (on by default), and how far (default 5 mm) |
+| `compact_crowded` | Rearrange the references of a crowded area if some of them are more than 2.5 mm from their part or have no position (on by default, see above) |
 | `slide_step`, `slide_extra`, `max_slide` | Step for sliding along the edge; up to half the edge length by default, `slide_extra` allows more, `max_slide` is the hard limit (default 5 mm, keeps large parts fast) |
 | `orientation` | `follow` (default: along the long side of the part, horizontal for parts that are about square) / `auto` (horizontal first) / `horizontal` / `keep` (current angle) |
 | `follow_fallback` | With `follow`: allow the other text direction once nothing fits in the part's own direction (default false) |
-| `square_ratio` | With `follow`: parts whose courtyard aspect ratio is below this (round test points, SOT-23-6, many ICs) count as square: horizontal text preferred, vertical allowed (default 1.3) |
+| `square_ratio` | With `follow`: parts whose courtyard aspect ratio is below this (round test points, SOT-23-6, many ICs) count as square: horizontal text preferred, vertical allowed (default 1.35) |
 | `rotate_directions` | With `follow`: turn the direction priority by 90° for upright parts (above→left, left→above, right→below, below→right), so the reference sits along the long side (default true) |
 | `vertical_angle` | Angle of vertical text, default 90 (reads bottom to top) |
 | `w_direction`, `w_gap`, `w_slide`, `w_vertical` | Cost weights; `w_vertical` (default 0.6) only with `auto` |
@@ -327,6 +333,7 @@ src/                   exactly what KiCad gets as the plugin folder
     config.py          PlacerConfig
     engine.py          run(): select parts → build the index → rows → run the strategy → independent validate()
     rows.py            rows and columns of parts, placed as strips
+    compact.py         crowded areas: references taken up together and arranged anew
     strategies/
       base.py          PlacementStrategy, CollisionChecker, PlacementContext, registry
       rule_based.py    RingCandidateGenerator and RuleBasedStrategy
@@ -389,8 +396,8 @@ and its translation. Processing orders are functions in `engine.ORDERINGS`; obst
 
 - Long rows with obstacles in between are split into several strips, which may end up on different sides.
 - Mostly greedy: references are only taken up and placed again for the cases described above, so the result
-  depends on the processing order. Global optimisation, such as simulated annealing, could be a next
-  step; it is not implemented yet.
+  depends on the processing order. Only crowded areas are optimised as a whole (`compact_crowded`), not the
+  board.
 - Collisions use axis-aligned rectangles, which is conservative for parts at angles other than 90°. Polygons
   (shapely) could replace them.
 - Text **inside** a slot in the board isn't detected (only the edge of the slot is checked).

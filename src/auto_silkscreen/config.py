@@ -72,11 +72,12 @@ class PlacerConfig:
     push_max: int = 3                   # ... at most this many labels per move
     far_search: bool = True             # second pass for unplaced refs: further out + corners
     far_max_gap: float = 5.0            # how far that second pass may go (mm)
+    compact_crowded: bool = True        # labels far from their part: rearrange that corner (see compact.py)
     max_slide: float = 5.0              # hard cap on sliding (bounds work on big parts)
     orientation: str = "follow"         # "follow" | "auto" | "horizontal" | "keep"
     rotate_directions: bool = True      # follow: vertical parts turn the direction priority
     follow_fallback: bool = False       # follow: if nothing fits, also try the other text direction
-    square_ratio: float = 1.3           # follow: courtyard aspect < this = square, horizontal text preferred
+    square_ratio: float = 1.35          # follow: courtyard aspect < this = square, horizontal text preferred
     vertical_angle: float = 90.0        # angle used for vertical text (reads bottom→top)
 
     # --- cost weights (lower is better) -------------------------------------

@@ -51,7 +51,7 @@ cli.main → kicad_io.connect → KiCadReader.read → BoardModel → engine.run
 - `engine.run()` is a chain of passes: `place_rows` → each part by itself → `local_repair` → `regroup_rows` →
   `group_far` (rows that found no strip get `place_away` before and after it) → `far_search` → `push_away` →
   `relaxed_pass` → `regroup_rows` (last resort) → `align_labels` → `refine_relative_positions` → `second_look` →
-  conflicts with references that stay → `validate()`.
+  `compact` (`compact.py`: crowded areas, a seeded random search) → conflicts with references that stay → `validate()`.
 - Exit codes: 0 done, 1 `validate()` found problems, 2 nothing selected with `--selection`, 3 error, 4 no wxPython.
 
 ### Rules inside the engine

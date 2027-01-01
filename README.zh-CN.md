@@ -123,6 +123,9 @@ python -m auto_silkscreen --from-snapshot ../demo.json --preview out.svg
 
 全部摆完后，位置不理想的位号会再找一次：别的位号让出来的位置，以及窄到按步长搜索会漏掉的空隙。
 
+如果还有位号离器件超过 2.5 mm，或者没摆上，就把周围的位号也一起拿起来，按多种不同的顺序重新排布（`compact_crowded`，默认开）。
+这时位号可以像几行文字一样叠放，顺序和器件一致，即使其中某个离邻居比离自己的器件更近。新的排布明显更好才采用。
+
 障碍物与各自间距（`clearance`，mm）：
 
 | 类型 | 来源 | 默认间距 |
@@ -212,10 +215,11 @@ Solder Mask/Paste）。板子设置通过读取板文件文本获得（IPC API �
 | `group_far`, `group_companions`, `group_max_gap` | 挨在一起都放不下的元件，把位号成组摆到附近一块空地，排列和器件一致；夹在中间本来放得下的小器件一起带过去（默认开），空地最远离开器件 6 mm；`place_rows` 整条挪开时也用这个上限 |
 | `place_rows` | 同一排器件的位号作为一条整体摆放（默认开，见上文）。`keep_existing_if_valid` 打开时不起作用 |
 | `far_search`, `far_max_gap` | 没摆上的元件再到远处找一轮（默认开），最远间距（默认 5 mm） |
+| `compact_crowded` | 有位号离器件超过 2.5 mm 或没摆上时，把这一片的位号重新排布（默认开，见上文） |
 | `slide_step`, `slide_extra`, `max_slide` | 沿边滑动步长；默认最多滑到半边长，`slide_extra` 额外放宽，`max_slide` 是硬上限（默认 5 mm，限制大元件的计算量） |
 | `orientation` | `follow`（默认，跟随器件：文字沿长边，接近正方形的器件用水平文字）/ `auto`（水平优先）/ `horizontal` / `keep`（保持原角度） |
 | `follow_fallback` | `follow` 时，同方向所有位置都放不下才允许改用另一方向，默认 false（不允许） |
-| `square_ratio` | `follow` 时，courtyard 长宽比小于此值的器件（圆形测试点、SOT-23-6、多数 IC）算作方形：优先水平，也允许竖排，默认 1.3 |
+| `square_ratio` | `follow` 时，courtyard 长宽比小于此值的器件（圆形测试点、SOT-23-6、多数 IC）算作方形：优先水平，也允许竖排，默认 1.35 |
 | `rotate_directions` | `follow` 时，竖长器件的方向优先级转 90°（上→左、左→上、右→下、下→右），位号贴着长边，默认 true |
 | `vertical_angle` | 竖排角度，默认 90（从下往上读） |
 | `w_direction`, `w_gap`, `w_slide`, `w_vertical` | 代价权重；`w_vertical`（默认 0.6）只用于 `auto` |
@@ -288,6 +292,7 @@ src/                   KiCad 里插件目录的全部内容
     config.py          PlacerConfig
     engine.py          run()：选零件 → 建索引 → 成排摆放 → 调策略 → 独立复检 validate()
     rows.py            成排、成列的器件，位号整条摆放
+    compact.py         拥挤区域：位号一起拿起来重新排布
     strategies/
       base.py          PlacementStrategy、CollisionChecker、PlacementContext、注册表
       rule_based.py    RingCandidateGenerator + RuleBasedStrategy
@@ -348,7 +353,7 @@ class MyStrategy(RuleBasedStrategy):
 ## 已知限制 / 后续方向
 
 - 很长的一排中间有障碍时会分成几段，各段可能在不同的侧。
-- 贪心为主：只有上面说的几种情况才会拆了重摆，结果依赖处理顺序。以后可以考虑全局优化，比如模拟退火，目前尚未实现。
+- 贪心为主：只有上面说的几种情况才会拆了重摆，结果依赖处理顺序。只有拥挤区域会整体优化（`compact_crowded`），不是全板。
 - 碰撞用轴对齐矩形：非 90° 旋转的元件会偏保守；可换成多边形（shapely）。
 - 文字落在板内开槽**内部**不会被识别（只检查开槽边线）。
 - 规则区域（rule area）、尺寸标注、丝印层上的铺铜还没作为障碍物。

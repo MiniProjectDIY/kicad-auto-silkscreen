@@ -217,6 +217,10 @@ FIELDS: List[FieldSpec] = [
     FieldSpec("group_max_gap", "Largest distance of a group (mm)", "float", ADVANCED, "If nothing fits",
               "Also applies to the references of a row that are placed together.",
               rng=(1.0, 20.0, 0.5), digits=1),
+    FieldSpec("compact_crowded", "Rearrange crowded areas", "bool", ADVANCED, "If nothing fits",
+              "Where references ended up far from their parts or found no position, the references around them are "
+              "taken up as well and arranged anew. They may then be stacked next to the parts, in the order of the "
+              "parts. Only used if the result is clearly better. Takes a few seconds on large boards."),
     FieldSpec("push_away", "Push blocking references further away", "bool", ADVANCED, "If nothing fits",
               "For a reference that only other references block: the position with the fewest of them is chosen, "
               "and they move to free spots further out. If that fails, everything is put back. Only moves "
