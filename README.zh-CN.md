@@ -6,7 +6,8 @@
 优先放在 courtyard 上方，其次左、右、下；避开焊盘、过孔、其他元件 courtyard、
 已有丝印、其他位号和板框。所有改动作为**一次撤销步骤**提交，Ctrl+Z 可整体回退。
 
-> 状态：已在 Windows 的 KiCad 10.0.9 上用真实的板子（231 个封装）测试过，还没有在 Linux 和 macOS 的 KiCad 里试过。
+> 状态：已在 Windows 和 Linux（Debian 13，虚拟显示器）的 KiCad 10.0.9 上用真实的板子（231 个封装）测试过，
+> 还没有在 macOS 上试过。
 > 第一次使用前请备份 PCB，或者先用 `--dry-run --preview` 看效果。
 
 ## 环境要求
@@ -31,7 +32,7 @@
 **或者手动安装**：把 `src/` 里的内容复制到插件目录下的一个子文件夹：
 - Windows：`文档\KiCad\<版本>\plugins\auto-silkscreen\`
 - macOS：`~/Documents/KiCad/<版本>/plugins/auto-silkscreen/`
-- Linux：`~/.local/share/KiCad/<版本>/plugins/auto-silkscreen/`
+- Linux：`~/.local/share/kicad/<版本>/plugins/auto-silkscreen/`
 
 装好后工具栏上只有一个 **Auto Silkscreen** 按钮，点击后在鼠标处弹出菜单：
 

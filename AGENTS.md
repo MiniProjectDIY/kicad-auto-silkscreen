@@ -167,9 +167,11 @@ Follow "Building and releasing" in the README. In addition:
 
 ## Known gaps
 
-- Only footprints, their texts and pads are read from the selection. With nothing but tracks or vias selected, it counts
-  as empty, and the menu says "whole board".
-- Only used in KiCad on Windows so far, not on Linux or macOS.
+- Only footprints, their texts and pads are read from the selection. With nothing but tracks, vias or zones selected, it
+  counts as empty, and the menu says "whole board".
+- On Linux, only tried in a virtual display (reading, writing, the menu, the settings; KiCad 10.0.9), not on a real
+  desktop. macOS wasn't tried.
+- KiCad refills the zones when the references are written, so a saved board differs in the fills as well.
 - Not every setting is documented: the README table lacks `w_relpos`, `push_away`, `local_repair` and others, and
   `config.example.json` lacks those of the later passes. `config.py` has them all.
 - `ObstacleKind.KEEPOUT` is never created, and `new_overlaps()` / `overlaps_for()` are only used by a test.

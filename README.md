@@ -7,7 +7,8 @@ preferably above the courtyard, then left, right and below, while avoiding pads,
 parts, existing silkscreen, other references and the board edge. All changes are written as **one undo step**, so
 a single Ctrl+Z takes everything back.
 
-> Status: tested on a real board (231 footprints) with KiCad 10.0.9 on Windows. Not tried in KiCad on Linux or macOS yet.
+> Status: tested on a real board (231 footprints) with KiCad 10.0.9 on Windows and, in a virtual
+> display, on Linux (Debian 13). Not tried on macOS yet.
 > Back up your PCB before the first run, or look at the result first with `--dry-run --preview`.
 
 ## Requirements
@@ -34,7 +35,7 @@ in the Plugin and Content Manager.
 **Or install by hand**: copy the contents of `src/` into a subfolder of the plugin folder:
 - Windows: `Documents\KiCad\<version>\plugins\auto-silkscreen\`
 - macOS: `~/Documents/KiCad/<version>/plugins/auto-silkscreen/`
-- Linux: `~/.local/share/KiCad/<version>/plugins/auto-silkscreen/`
+- Linux: `~/.local/share/kicad/<version>/plugins/auto-silkscreen/`
 
 The toolbar then has a single **Auto Silkscreen** button. It opens a menu at the mouse pointer:
 
