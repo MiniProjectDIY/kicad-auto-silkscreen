@@ -43,7 +43,10 @@ METADATA = {
         "board edge. All changes are applied as a single undo step.\n\n"
         "References that were hidden or moved to another layer can be brought back to the silkscreen. "
         "The interface is in English, with Simplified Chinese as an option in the settings.\n\n"
-        "Requires KiCad 10 with Preferences > Plugins > Enable KiCad API server turned on."
+        "To start: turn on Preferences > Preferences... > Plugins > Enable KiCad API and restart KiCad. Then click the "
+        "R? button at the right end of the top toolbar in the PCB editor. The first time, it takes about a minute to "
+        "appear. If the toolbar is full, the button is behind the small arrow at its end.\n\n"
+        "Requires KiCad 10."
     ),
     "identifier": IDENTIFIER,
     "type": "plugin",

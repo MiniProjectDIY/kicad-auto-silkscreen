@@ -33,7 +33,8 @@ NOTES = """\
 Download `{asset}` below (not the source code). In the KiCad main window, open the Plugin and Content Manager,
 choose "Install from File…" and select it, then restart the PCB editor.
 
-Requires KiCad 10 with Preferences → Plugins → Enable KiCad API server turned on.
+Requires KiCad 10 with Preferences → Preferences… → Plugins → Enable KiCad API turned on. The button is at the right end
+of the top toolbar in the PCB editor ([can't find it?]({url}/blob/{tag}/README.md#i-cant-find-the-button)).
 
 [Chinese documentation]({url}/blob/{tag}/README.zh-CN.md)
 
