@@ -10,22 +10,74 @@
 > 在 macOS（Apple 芯片）的 KiCad 10.0.9 上也能正常运行。
 > 第一次使用前请备份 PCB，或者先用 `--dry-run --preview` 看效果。
 
+## 快速上手
+
+1. **安装**：在 KiCad 主窗口打开 **扩展内容管理器**，搜索“Auto Silkscreen”，点 **安装**，再点 **应用挂起的更改**。
+2. **打开 KiCad API**：**设置 → 偏好设置… → 插件**，勾选 **启用 KiCad API**，然后重启 KiCad。
+3. **在 PCB 编辑器里打开板子**：第一次要联网等一分钟左右，KiCad 会下载插件需要的东西，下载完按钮才会出现。
+4. **点顶部工具栏最右端的 R? 按钮**，再点 **Auto-place references**（自动摆放位号）。
+
+![Auto Silkscreen 的按钮是 R? 图标，在 PCB 编辑器顶部工具栏的最右端](docs/toolbar-button.png)
+
+只想摆一部分位号，就先选中那些元件。结果不满意，按一次 Ctrl+Z 就全部还原。
+插件界面默认是英文，可以[换成中文](#界面语言)。
+
+插件不在右键菜单里，也不在 工具 → 外部插件 里：KiCad 只在那里列出旧式插件。
+
+### 找不到按钮
+
+**1. 点工具栏末尾的小箭头。** 按钮太多放不下时，KiCad 会把最后几个收进工具栏最右端的小箭头里。点开它，或者把窗口拉宽。
+
+![点工具栏最右端的小箭头，会列出被收起的按钮，Auto Silkscreen 就在里面](docs/toolbar-overflow.png)
+
+**2. 看插件列表**：**设置 → 偏好设置… → PCB 编辑器 → 插件**。
+
+- 列表里有 Auto Silkscreen：勾选 **显示按钮**。把不常用的插件取消勾选，可以给工具栏腾出位置。
+- 列表里没有：先确认 KiCad API 已经打开（上面第 2 步）。已经打开的话，就是 KiCad 没能建好这个插件的 Python 环境
+  （每个插件都有一个），而且它不会报错。关闭 KiCad，在下面的位置删除文件夹
+  `com.github.miniprojectdiy.kicad-auto-silkscreen`，再启动 KiCad 等一分钟：
+  - Windows：`%LOCALAPPDATA%\KiCad\10.0\python-environments\`
+  - macOS：`~/Library/Caches/KiCad/10.0/python-environments/`
+  - Linux：`~/.cache/kicad/10.0/python-environments/`
+
+**3. 还是没有**：关闭 KiCad，打开它的日志再启动。Windows 在命令提示符里运行（KiCad 装在别处就改一下路径）：
+
+```bat
+set KICAD_ALLOC_CONSOLE=1
+set KICAD_ENABLE_WXTRACE=1
+set KICAD_FORCE_CONSOLE_TRACE=1
+set WXTRACE=KICAD_API
+"C:\Program Files\KiCad\10.0\bin\kicad.exe"
+```
+
+Linux 在终端里运行：
+
+```bash
+KICAD_ENABLE_WXTRACE=1 WXTRACE=KICAD_API kicad
+```
+
+然后[提交 issue](https://github.com/MiniProjectDIY/kicad-auto-silkscreen/issues)，贴上含有 `kicad-auto-silkscreen`、
+`pip stderr` 或 `ERROR` 的几行。贴之前先去掉路径里的用户名。
+
 ## 环境要求
 
-- KiCad 10，在 **首选项 → 插件 → 启用 KiCad API 服务器**
+- KiCad 10，并勾选 **设置 → 偏好设置… → 插件 → 启用 KiCad API**
 - Python 3.9+，`kicad-python >= 0.8`
 
 0.18.1 及更早的版本叫 Silk Placer。KiCad 会把新名字当成另一个插件：如果设置过「所有工程」，先把旧插件文件夹里的
-`config.json` 复制到新的，再在插件和内容管理器里卸载 Silk Placer。
+`config.json` 复制到新的，再在扩展内容管理器里卸载 Silk Placer。
 
 ## 两种用法
 
 ### A. 作为 KiCad 插件（工具栏按钮）
 
-**推荐：插件和内容管理器安装**
+**推荐：从扩展内容管理器安装**，见[快速上手](#快速上手)。
 
-1. KiCad 主窗口 → 插件和内容管理器 → 「从文件安装…」，选
-   GitHub Release 里的 `auto-silkscreen-pcm-<版本>.zip`（不是源码 zip）。也可以自己打包：
+**或者安装下载的包**，例如新版本还没进扩展内容管理器时：
+
+1. KiCad 主窗口 → 扩展内容管理器 → 「从文件安装…」，选
+   [GitHub Release](https://github.com/MiniProjectDIY/kicad-auto-silkscreen/releases) 里的
+   `auto-silkscreen-pcm-<版本>.zip`（不是源码 zip）。也可以自己打包：
    `python tools/build_pcm.py`，生成在 `release/` 里。
 2. 重启 PCB 编辑器。KiCad 会在后台建虚拟环境并安装 `requirements.txt`，第一次可能要等一会儿。
 
@@ -34,7 +86,7 @@
 - macOS：`~/Documents/KiCad/<版本>/plugins/auto-silkscreen/`
 - Linux：`~/.local/share/kicad/<版本>/plugins/auto-silkscreen/`
 
-装好后工具栏上只有一个 **Auto Silkscreen** 按钮，点击后在鼠标处弹出菜单：
+装好后，顶部工具栏的最右端有一个 **Auto Silkscreen** 按钮（[找不到？](#找不到按钮)），点击后在鼠标处弹出菜单：
 
 - **自动摆放位号**
 - **找回隐藏的位号…**：找回被隐藏、或被移到其他层的位号（见下文）
@@ -47,7 +99,8 @@
 如果选中的只有板子自己的文字、没有元件，就不做任何改动。
 
 > KiCad 的 `plugin.json` 没有下拉菜单，IPC 插件每个动作只能是一个工具栏按钮，所以菜单是插件自己弹出的。
-> 三个功能也各自注册成了插件动作，默认不显示按钮；想要单独的按钮，可以在 首选项 → 插件 里勾选。
+> 三个功能也各自注册成了插件动作，默认不显示按钮；想要单独的按钮，可以在
+> 设置 → 偏好设置… → PCB 编辑器 → 插件 里勾选。
 
 运行结束（或出错）会弹一个小窗口显示结果。插件安装目录里会留下：
 - `last_run.log`：每一步的耗时、选中了什么、用了哪些设置、摆放报告；出错时有完整的错误回溯。日志始终是英文
@@ -62,7 +115,7 @@
 
 ### B. 命令行（推荐调试时用）
 
-KiCad 打开 PCB 并开启 API 服务器后：
+KiCad 打开 PCB 并启用 KiCad API 后：
 
 ```bash
 pip install kicad-python
@@ -263,7 +316,7 @@ python tools/build_pcm.py
 
 ### 提交到 KiCad 官方仓库
 
-插件和内容管理器默认列出的是 https://gitlab.com/kicad/addons/metadata 里的插件。能自动检查的
+扩展内容管理器默认列出的是 https://gitlab.com/kicad/addons/metadata 里的插件。能自动检查的
 [规则](https://dev-docs.kicad.org/en/addons/) 都在 `tests/test_package.py` 里；另外 GitHub 仓库必须公开，并打开 Issues。
 每个版本的步骤：
 
@@ -271,7 +324,7 @@ python tools/build_pcm.py
 2. 在 GitLab 上 fork 元数据仓库，clone 下来，新建一个分支（不要用 `main`，否则有些检查不起作用）
 3. `python tools/pcm_submit.py --to <clone 的文件夹>`：下载已发布的安装包，把 `metadata.json` 和图标写到
    `packages/com.github.miniprojectdiy.kicad-auto-silkscreen/`
-4. 提交并推送。GitLab 流水线通过后，`build` 任务的日志里有一个临时仓库的地址：加到插件和内容管理器里，从那里安装试用
+4. 提交并推送。GitLab 流水线通过后，`build` 任务的日志里有一个临时仓库的地址：加到扩展内容管理器里，从那里安装试用
 5. 提交合并请求
 
 官方仓库里的安装包不能再改，每次修复都要发新版本。
@@ -280,6 +333,7 @@ python tools/build_pcm.py
 
 ```
 README.md, README.zh-CN.md
+docs/                  README 里的图片
 src/                   KiCad 里插件目录的全部内容
   plugin.json          插件清单
   menu.py, place.py, restore.py, settings.py   插件动作的入口（只有 menu 默认显示按钮）

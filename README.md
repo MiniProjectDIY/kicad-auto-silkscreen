@@ -11,9 +11,63 @@ a single Ctrl+Z takes everything back.
 > display, on Linux (Debian 13). Also runs in KiCad 10.0.9 on macOS (Apple silicon).
 > Back up your PCB before the first run, or look at the result first with `--dry-run --preview`.
 
+## Quick start
+
+1. **Install it.** In KiCad's main window, open the **Plugin and Content Manager**, search for "Auto Silkscreen", then
+   click **Install** and **Apply Pending Changes**.
+2. **Turn on the KiCad API.** Open **Preferences → Preferences… → Plugins**, tick **Enable KiCad API**, then restart
+   KiCad.
+3. **Open your board in the PCB editor.** The first time, give it a minute with the internet connected: KiCad downloads
+   what the plugin needs, and only then shows the button.
+4. **Click the R? button** at the right end of the top toolbar, then **Auto-place references**.
+
+![The Auto Silkscreen button, an R? icon, is the last one in the top toolbar of the PCB editor](docs/toolbar-button.png)
+
+To place only some references, select those parts first. Don't like the result? One Ctrl+Z takes everything back.
+
+The plugin is not in the right-click menu, and not under Tools → External Plugins either: KiCad only lists plugins of the
+older kind there.
+
+### I can't find the button
+
+**1. Look behind the small arrow.** If there are more buttons than fit, KiCad hides the last ones behind a small arrow at
+the right end of the toolbar. Click it, or make the window wider.
+
+![A click on the small arrow at the right end of the toolbar lists the hidden buttons, Auto Silkscreen among them](docs/toolbar-overflow.png)
+
+**2. Check the list of plugins** in **Preferences → Preferences… → PCB Editor → Plugins**.
+
+- Auto Silkscreen is listed: tick **Show Button**. Unticking it for plugins you rarely use makes room in the toolbar.
+- It isn't listed: check that the KiCad API is on (step 2 above). If it is, KiCad could not set up the Python environment
+  that it creates for each plugin. It doesn't show an error for that. Close KiCad, delete the folder
+  `com.github.miniprojectdiy.kicad-auto-silkscreen` in the place below, start KiCad again and wait a minute:
+  - Windows: `%LOCALAPPDATA%\KiCad\10.0\python-environments\`
+  - macOS: `~/Library/Caches/KiCad/10.0/python-environments/`
+  - Linux: `~/.cache/kicad/10.0/python-environments/`
+
+**3. Still nothing?** Close KiCad and start it with its log turned on. On Windows, in a Command Prompt (change the path if
+KiCad is installed somewhere else):
+
+```bat
+set KICAD_ALLOC_CONSOLE=1
+set KICAD_ENABLE_WXTRACE=1
+set KICAD_FORCE_CONSOLE_TRACE=1
+set WXTRACE=KICAD_API
+"C:\Program Files\KiCad\10.0\bin\kicad.exe"
+```
+
+On Linux, in a terminal:
+
+```bash
+KICAD_ENABLE_WXTRACE=1 WXTRACE=KICAD_API kicad
+```
+
+Then [open an issue](https://github.com/MiniProjectDIY/kicad-auto-silkscreen/issues) with the lines that contain
+`kicad-auto-silkscreen`, `pip stderr` or `ERROR`. Remove your user name from the paths first.
+
 ## Requirements
 
-- KiCad 10, with **Preferences → Plugins → Enable KiCad API server** turned on
+- KiCad 10, with **Preferences → Preferences… → Plugins → Enable KiCad API** turned on
 - Python 3.9+, `kicad-python >= 0.8`
 
 Up to version 0.18.1 the plugin was called Silk Placer. KiCad sees the new name as a different plugin: if you had
@@ -24,10 +78,13 @@ in the Plugin and Content Manager.
 
 ### A. As a KiCad plugin (toolbar button)
 
-**Recommended: install with the Plugin and Content Manager**
+**Recommended: install from the Plugin and Content Manager**, see [Quick start](#quick-start).
+
+**Or install a downloaded package**, for example a release that isn't in the Plugin and Content Manager yet:
 
 1. KiCad main window → Plugin and Content Manager → "Install from File…", then choose
-   `auto-silkscreen-pcm-<version>.zip` from the GitHub release, or build it yourself
+   `auto-silkscreen-pcm-<version>.zip` from the
+   [GitHub release](https://github.com/MiniProjectDIY/kicad-auto-silkscreen/releases), or build it yourself
    (`python tools/build_pcm.py` writes it to `release/`). Don't use the source code zip.
 2. Restart the PCB editor. KiCad creates a virtual environment in the background and installs
    `requirements.txt`; the first time this can take a while.
@@ -37,7 +94,8 @@ in the Plugin and Content Manager.
 - macOS: `~/Documents/KiCad/<version>/plugins/auto-silkscreen/`
 - Linux: `~/.local/share/kicad/<version>/plugins/auto-silkscreen/`
 
-The toolbar then has a single **Auto Silkscreen** button. It opens a menu at the mouse pointer:
+The top toolbar then has a single **Auto Silkscreen** button, at the right end
+([can't find it?](#i-cant-find-the-button)). It opens a menu at the mouse pointer:
 
 - **Auto-place references**
 - **Show hidden references…**: brings back references that were hidden or moved to another layer (see below)
@@ -52,7 +110,8 @@ If only texts of the board itself are selected, nothing is changed.
 
 > `plugin.json` has no dropdown menus: each action of an IPC plugin can only be one toolbar button, so the plugin
 > opens the menu itself. Placing, showing hidden references and the settings are also registered as actions of
-> their own, without a button by default. To get separate buttons, turn them on in Preferences → Plugins.
+> their own, without a button by default. To get separate buttons, turn them on in
+> Preferences → Preferences… → PCB Editor → Plugins.
 
 A small window shows the result (or the error) when a run ends. The plugin folder then contains:
 - `last_run.log`: how long each step took, what was selected, which settings were used and the placement report;
@@ -68,7 +127,7 @@ applies to all projects, from the next time a window opens.
 
 ### B. Command line (recommended for debugging)
 
-With the PCB open in KiCad and the API server enabled:
+With the PCB open in KiCad and the KiCad API turned on:
 
 ```bash
 pip install kicad-python
@@ -321,6 +380,7 @@ A package in the official repository can't be changed any more; every fix needs 
 
 ```
 README.md, README.zh-CN.md
+docs/                  pictures of the READMEs
 src/                   exactly what KiCad gets as the plugin folder
   plugin.json          plugin manifest
   menu.py, place.py, restore.py, settings.py   entry scripts of the actions (only the menu has a button by default)
